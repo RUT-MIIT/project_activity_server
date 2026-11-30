@@ -236,6 +236,46 @@ class TestPreRegisteredMentorLookup:
 
 @pytest.mark.django_db
 class TestPreRegisteredStudentRegister:
+    def test_register_short_password_error_is_russian(
+        self,
+        api_client: APIClient,
+        pre_registered_student: PreRegisteredStudent,
+    ) -> None:
+        response = api_client.post(
+            REGISTER_URL,
+            {
+                "id": pre_registered_student.pk,
+                "email": "student@example.com",
+                "password": "short",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert set(response.data) == {"password"}
+        message = " ".join(response.data["password"])
+        assert any("\u0400" <= char <= "\u04ff" for char in message)
+
+    def test_register_common_password_error_is_russian(
+        self,
+        api_client: APIClient,
+        pre_registered_student: PreRegisteredStudent,
+    ) -> None:
+        response = api_client.post(
+            REGISTER_URL,
+            {
+                "id": pre_registered_student.pk,
+                "email": "student@example.com",
+                "password": "password",
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert set(response.data) == {"password"}
+        message = " ".join(response.data["password"])
+        assert any("\u0400" <= char <= "\u04ff" for char in message)
+
     @override_settings(
         EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
         FRONT_END="https://portal.example.com",
