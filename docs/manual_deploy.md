@@ -36,9 +36,13 @@ DB_PORT=5432
 SECRET_KEY=<уникальный_случайный_ключ>
 DEBUG=False
 ALLOWED_HOSTS=pd.emiit.ru,127.0.0.1
+SECURE_PROXY_SSL_HEADER=HTTP_X_FORWARDED_PROTO,https
+CSRF_TRUSTED_ORIGINS=https://pd.rut-miit.ru,http://pd.rut-miit.ru
 EMAIL_BACKEND=django.core.mail.backends.filebased.EmailBackend
 FRONT_END=https://pd.emiit.ru
 ```
+`SECURE_PROXY_SSL_HEADER` задаётся парой `имя_заголовка,значение` и нужен, когда Django работает за доверенным reverse proxy, который сам выставляет `X-Forwarded-Proto`. `CSRF_TRUSTED_ORIGINS` принимает список origin через запятую; указывайте схему (`https://` или `http://`) и домен без завершающего `/`.
+
 `SECRET_KEY` обязателен: без него Django не запускается. Для новой установки создайте уникальное значение командой `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` и подставьте его в `.env`; не копируйте пример буквально. Защитите файл командой `chmod 600 .env` и не добавляйте его в Git. Если `SECRET_KEY` задан и в окружении процесса, и в `.env`, приоритет имеет окружение процесса. `deploy.sh` создаёт случайный ключ только при первой установке и не перезаписывает существующий `.env`.
 
 ### 5. Настройка PostgreSQL

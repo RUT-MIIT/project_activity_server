@@ -26,6 +26,26 @@ DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
 ALLOWED_HOSTS = ["*"]
 
+# Reverse proxy and CSRF configuration (comma-separated values in .env).
+secure_proxy_ssl_header = os.getenv("SECURE_PROXY_SSL_HEADER", "").strip()
+if secure_proxy_ssl_header:
+    proxy_header_parts = tuple(
+        part.strip() for part in secure_proxy_ssl_header.split(",", maxsplit=1)
+    )
+    if len(proxy_header_parts) != 2 or not all(proxy_header_parts):
+        raise ImproperlyConfigured(
+            "SECURE_PROXY_SSL_HEADER must contain HEADER_NAME,HEADER_VALUE"
+        )
+    SECURE_PROXY_SSL_HEADER = proxy_header_parts
+else:
+    SECURE_PROXY_SSL_HEADER = None
+
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 
 # Application definition
 
