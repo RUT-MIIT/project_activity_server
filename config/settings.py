@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "ai",
     "showcase",
     "teams",
+    "workflow.apps.WorkflowConfig",
     "allauth",
     "allauth.account",
 ]

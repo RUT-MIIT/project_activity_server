@@ -9,6 +9,7 @@ urlpatterns = [
     path("api/accounts/", include("accounts.urls")),
     path("api/showcase/", include("showcase.urls")),
     path("api/teams/", include("teams.urls")),
+    path("api/workflow/", include("workflow.urls")),
     path("api/", include("ai.urls")),
 ]
 
