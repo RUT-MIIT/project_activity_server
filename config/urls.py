@@ -9,6 +9,7 @@ urlpatterns = [
     path("api/accounts/", include("accounts.urls")),
     path("api/showcase/", include("showcase.urls")),
     path("api/teams/", include("teams.urls")),
+    path("api/", include("ai.urls")),
 ]
 
 # Добавляем маршруты для media файлов в режиме разработки

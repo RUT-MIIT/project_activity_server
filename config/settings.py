@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt",
     "drf_spectacular",
     "accounts",
+    "ai",
     "showcase",
     "teams",
     "allauth",
@@ -119,6 +120,12 @@ CHANNEL_LAYERS = {
         },
     }
 }
+
+
+# Workers AI uses different tokens for inference and account analytics.
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_ANALYTICS_TOKEN = os.getenv("CLOUDFLARE_ANALYTICS_TOKEN", "").strip()
 
 
 # Database
@@ -196,6 +203,7 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 20,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_THROTTLE_RATES": {
+        "ai_generate": os.getenv("AI_GENERATION_RATE", "10/min"),
         "preregistered_student": "60/hour",
     },
 }
