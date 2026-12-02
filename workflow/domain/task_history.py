@@ -1,0 +1,100 @@
+"""Доменная логика построения снимков и diff истории изменений задачи."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from typing import Any
+
+from django.db import transaction
+
+from workflow.models import ProjectTask, ProjectTaskEvent
+from workflow.repositories.task_repository import WorkflowTaskRepository
+
+
+def _named_value(obj: Any, name: str) -> dict[str, Any]:
+    return {"id": obj.pk, "name": name}
+
+
+def _person(user: Any) -> dict[str, Any]:
+    return _named_value(user, user.get_full_name() or f"Пользователь №{user.pk}")
+
+
+def build_task_snapshot(task: ProjectTask) -> dict[str, Any]:
+    """Строит нормализованный снимок полей и связей задачи для журнала событий."""
+    return {
+        "title": task.title,
+        "description": task.description,
+        "start_date": task.start_date.isoformat() if task.start_date else None,
+        "due_date": task.due_date.isoformat(),
+        "stage": _named_value(task.stage, task.stage.title),
+        "status": _named_value(task.status, task.status.code),
+        "assignees": [_person(user) for user in task.assignees.order_by("pk")],
+        "activity_areas": [
+            _named_value(area, area.title) for area in task.activity_areas.order_by("pk")
+        ],
+    }
+
+
+def _identity(value: Any) -> Any:
+    if isinstance(value, dict):
+        return value["id"]
+    if isinstance(value, list):
+        return [item["id"] for item in value]
+    return value
+
+
+def build_creation_changes(task: ProjectTask) -> dict[str, Any]:
+    return {
+        field: {"before": None, "after": value}
+        for field, value in build_task_snapshot(task).items()
+    }
+
+
+def build_update_changes(
+    before: dict[str, Any], after: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        field: {"before": before[field], "after": value}
+        for field, value in after.items()
+        if _identity(before[field]) != _identity(value)
+    }
+
+
+def record_task_creation(
+    task: ProjectTask,
+    *,
+    actor: Any,
+    task_repo: WorkflowTaskRepository | None = None,
+) -> ProjectTaskEvent:
+    repo = task_repo or WorkflowTaskRepository()
+    return repo.create_task_event(
+        task=task,
+        kind=ProjectTaskEvent.Kind.CREATED,
+        actor=_person(actor),
+        changes=build_creation_changes(task),
+    )
+
+
+@contextmanager
+def capture_task_update(
+    task_id: int,
+    *,
+    actor: Any,
+    task_repo: WorkflowTaskRepository | None = None,
+):
+    """Yield the locked card for saving field and relation changes."""
+    repo = task_repo or WorkflowTaskRepository()
+    with transaction.atomic():
+        task = repo.get_task_for_update(task_id)
+        before = build_task_snapshot(task)
+        yield task
+        task.refresh_from_db()
+        after = build_task_snapshot(task)
+        changes = build_update_changes(before, after)
+        if changes:
+            repo.create_task_event(
+                task=task,
+                kind=ProjectTaskEvent.Kind.UPDATED,
+                actor=_person(actor),
+                changes=changes,
+            )

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 
@@ -58,3 +59,33 @@ class ProjectStageSetItem(models.Model):
             models.UniqueConstraint(fields=["stage_set", "position"], name="workflow_unique_stage_position"),
             models.CheckConstraint(condition=models.Q(position__gt=0), name="workflow_stage_position_gt_zero"),
         ]
+
+
+class ProjectTask(models.Model):
+    team_semester = models.ForeignKey("teams.TeamSemester", on_delete=models.CASCADE, related_name="project_tasks")
+    stage = models.ForeignKey(ProjectStage, on_delete=models.PROTECT)
+    status = models.ForeignKey(TaskStatus, on_delete=models.PROTECT)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    title = models.CharField(max_length=255)
+    description = models.TextField()
+    start_date = models.DateField(null=True, blank=True)
+    due_date = models.DateField()
+    assignees = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name="+", blank=True)
+    activity_areas = models.ManyToManyField(ActivityArea, related_name="+")
+    is_required = models.BooleanField(default=False)
+
+
+class ProjectTaskEvent(models.Model):
+    class Kind(models.TextChoices):
+        CREATED = "created", "Создание"
+        UPDATED = "updated", "Изменение"
+
+    task = models.ForeignKey(ProjectTask, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=7, choices=Kind.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+    actor = models.JSONField()
+    changes = models.JSONField()
+
+    class Meta:
+        ordering = ["-id"]
+        indexes = [models.Index(fields=["task", "-id"], name="workflow_task_event_order")]

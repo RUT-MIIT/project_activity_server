@@ -1,0 +1,86 @@
+"""Репозиторий задач и истории изменений приложения workflow."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.db.models import QuerySet
+
+from teams.models import TeamSemester
+from workflow.models import ProjectTask, ProjectTaskEvent
+
+
+class WorkflowTaskRepository:
+    """ORM-операции над задачами проекта и их событиями."""
+
+    def get_team_semester_for_update(self, team_semester_id: int) -> TeamSemester | None:
+        return TeamSemester.objects.select_for_update().filter(pk=team_semester_id).first()
+
+    def get_team_member_user_ids(
+        self, team_semester: TeamSemester, user_ids: set[int]
+    ) -> set[int]:
+        return set(
+            team_semester.members.filter(user_id__in=user_ids).values_list(
+                "user_id", flat=True
+            )
+        )
+
+    def create_project_task(
+        self,
+        *,
+        team_semester: TeamSemester,
+        stage_id: int,
+        status_id: int,
+        created_by: Any,
+        title: str,
+        description: str,
+        start_date: Any,
+        due_date: Any,
+        assignee_ids: list[int],
+        activity_area_ids: list[int],
+        is_required: bool = False,
+    ) -> ProjectTask:
+        task = ProjectTask.objects.create(
+            team_semester=team_semester,
+            stage_id=stage_id,
+            status_id=status_id,
+            created_by=created_by,
+            title=title,
+            description=description,
+            start_date=start_date,
+            due_date=due_date,
+            is_required=is_required,
+        )
+        task.assignees.set(assignee_ids)
+        task.activity_areas.set(activity_area_ids)
+        return task
+
+    def get_task_with_team_semester(
+        self, task_id: int, team_semester_id: int
+    ) -> ProjectTask | None:
+        return (
+            ProjectTask.objects.select_related("team_semester")
+            .filter(pk=task_id, team_semester_id=team_semester_id)
+            .first()
+        )
+
+    def get_task_for_update(self, task_id: int) -> ProjectTask:
+        return ProjectTask.objects.select_for_update().get(pk=task_id)
+
+    def get_task_events_queryset(self, task_id: int) -> QuerySet[ProjectTaskEvent]:
+        return ProjectTaskEvent.objects.filter(task_id=task_id)
+
+    def create_task_event(
+        self,
+        *,
+        task: ProjectTask,
+        kind: str,
+        actor: dict[str, Any],
+        changes: dict[str, Any],
+    ) -> ProjectTaskEvent:
+        return ProjectTaskEvent.objects.create(
+            task=task,
+            kind=kind,
+            actor=actor,
+            changes=changes,
+        )

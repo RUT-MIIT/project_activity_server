@@ -1,0 +1,171 @@
+from datetime import date
+
+import pytest
+from django.core.management import call_command
+from django.urls import reverse
+from drf_spectacular.generators import SchemaGenerator
+from rest_framework.test import APIClient
+
+from accounts.models import Department, Role, Semester, User
+from showcase.models import Institute, ProjectApplication
+from teams.models import Direction, StudyGroup, Team, TeamSemester
+from workflow.models import ActivityArea, ProjectStage, ProjectStageSet, ProjectTask, TaskStatus
+from workflow.task_access import can_create_project_task
+
+
+@pytest.fixture
+def participation():
+    return TeamSemester.objects.create(
+        team=Team.objects.create(name="Team"),
+        semester=Semester.objects.create(code="task", name="Semester", position=1),
+        captain=User.objects.create(email="task-captain@example.com"),
+        project_application=ProjectApplication.objects.create(title="Project"),
+    )
+
+
+def test_task_relations_survive_project_and_set_changes(participation):
+    user = participation.captain
+    stage = ProjectStage.objects.create(title="Stage")
+    status = TaskStatus.objects.create(pk=1, code="Запланировано")
+    area = ActivityArea.objects.create(pk=1, title="Area")
+    task = ProjectTask.objects.create(
+        team_semester=participation, stage=stage, status=status, created_by=user,
+        title="Task", description="Description", due_date=date(2025, 1, 1),
+    )
+    task.assignees.add(user)
+    task.activity_areas.add(area)
+
+    participation.project_application = ProjectApplication.objects.create(title="New project")
+    participation.project_stage_set = ProjectStageSet.objects.create(title="Different set")
+    participation.save()
+    task.refresh_from_db()
+
+    assert (task.team_semester, task.stage, task.status, task.created_by) == (
+        participation, stage, status, user,
+    )
+    assert list(task.assignees.all()) == [user]
+    assert list(task.activity_areas.all()) == [area]
+    assert task.is_required is False
+
+
+@pytest.mark.parametrize(
+    "role_code,allowed",
+    [("admin", True), ("cpds", True), ("student", False), ("mentor", False),
+     ("institute_validator", False), ("department_validator", False)],
+)
+def test_unassigned_roles(participation, role_code, allowed):
+    role, _ = Role.objects.get_or_create(code=role_code, defaults={"name": role_code})
+    user = User.objects.create(email="outside@example.com", role=role)
+    assert can_create_project_task(user, participation) is allowed
+
+
+def test_task_access_within_team_scope(participation):
+    assert can_create_project_task(participation.captain, participation)
+    member = User.objects.create(email="member@example.com")
+    participation.members.create(user=member)
+    assert can_create_project_task(member, participation)
+
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+    mentor = User.objects.create(email="mentor@example.com", role=mentor_role)
+    participation.mentors.add(mentor)
+    assert can_create_project_task(mentor, participation)
+
+    department = Department.objects.create(name="Institute", short_name="Institute")
+    institute = Institute.objects.create(code="task", name="Task Institute", position=1, department=department)
+    direction = Direction.objects.create(code="task", name="Direction", level=Direction.Level.BAKALAVRIAT)
+    participation.team.home_study_group = StudyGroup.objects.create(
+        name="Group", direction=direction, institute=institute,
+    )
+    participation.team.save(update_fields=["home_study_group"])
+    role, _ = Role.objects.get_or_create(code="institute_validator", defaults={"name": "Validator"})
+    validator = User.objects.create(email="validator@example.com", role=role, department=department)
+    assert can_create_project_task(validator, participation)
+
+
+@pytest.fixture
+def api_case(participation):
+    call_command("import_workflow_task_statuses")
+    stage = ProjectStage.objects.create(title="Stage")
+    stage_set = ProjectStageSet.objects.create(title="Set")
+    stage_set.items.create(stage=stage, position=1)
+    participation.project_stage_set = stage_set
+    participation.save(update_fields=["project_stage_set"])
+    ActivityArea.objects.create(pk=1, title="Area")
+    client = APIClient()
+    client.force_authenticate(participation.captain)
+    url = reverse("workflow:task-create", args=[participation.pk])
+    return client, url, {
+        "title": "Task", "description": "Description", "stage_id": stage.pk,
+        "status_id": 1, "activity_area_ids": [1], "due_date": "2025-01-01",
+    }
+
+
+@pytest.mark.parametrize("status_id", [1, 2, 3, 4])
+def test_api_creates_task(api_case, participation, status_id):
+    client, url, payload = api_case
+    payload["status_id"] = status_id
+    if status_id != 1:
+        payload["assignee_ids"] = [participation.captain_id]
+    response = client.post(url, {**payload, "isRequired": True}, format="json")
+    assert response.status_code == 201, response.data
+    task = ProjectTask.objects.get(pk=response.data["id"])
+    assert task.created_by_id == participation.captain_id
+    assert response.data == {
+        **payload, "id": task.pk, "team_semester_id": participation.pk,
+        "created_by_id": participation.captain_id, "assignee_ids": payload.get("assignee_ids", []),
+        "start_date": None, "isRequired": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "changes,field",
+    [
+        ({"title": " "}, "title"),
+        ({"description": None}, "description"),
+        ({"description": " "}, "description"),
+        ({"due_date": None}, "due_date"),
+        ({"due_date": "2025-1-01"}, "due_date"),
+        ({"due_date": "2025-02-30"}, "due_date"),
+        ({"start_date": "2025-01-02"}, "due_date"),
+        ({"stage_id": 999999}, "stage_id"),
+        ({"activity_area_ids": []}, "activity_area_ids"),
+        ({"activity_area_ids": [999999]}, "activity_area_ids"),
+        ({"status_id": 5}, "status_id"),
+        ({"status_id": 2}, "assignee_ids"),
+        ({"assignee_ids": [999999]}, "assignee_ids"),
+    ],
+)
+def test_api_rejects_invalid_card_without_saving(api_case, changes, field):
+    client, url, payload = api_case
+    response = client.post(url, {**payload, **changes}, format="json")
+    assert response.status_code == 400
+    assert field in response.data
+    assert not ProjectTask.objects.exists()
+
+
+def test_api_checks_access_and_enrollment(api_case, participation):
+    client, url, payload = api_case
+    outsider = User.objects.create(email="other@example.com")
+    client.force_authenticate(outsider)
+    assert client.post(url, payload, format="json").status_code == 403
+    client.force_authenticate(participation.captain)
+    participation.project_application = None
+    participation.save(update_fields=["project_application"])
+    assert client.post(url, payload, format="json").status_code == 400
+    assert not ProjectTask.objects.exists()
+
+
+def test_task_creation_openapi():
+    schema = SchemaGenerator().get_schema(public=True)
+    operation = schema["paths"]["/api/workflow/team-semesters/{team_semester_id}/tasks/"]["post"]
+    components = schema["components"]["schemas"]
+    request_ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    request = components[request_ref.rsplit("/", 1)[-1]]
+    assert set(request["required"]) == {
+        "title", "description", "stage_id", "status_id", "activity_area_ids", "due_date",
+    }
+    assert request["properties"]["due_date"]["format"] == "date"
+    assert request["properties"]["start_date"]["format"] == "date"
+    response_ref = operation["responses"]["201"]["content"]["application/json"]["schema"]["$ref"]
+    response = components[response_ref.rsplit("/", 1)[-1]]
+    assert response["properties"]["isRequired"]["type"] == "boolean"
