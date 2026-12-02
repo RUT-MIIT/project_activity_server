@@ -6,7 +6,7 @@ from pathlib import Path
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 
-from accounts.models import AcademicYear, Semester, Settings
+from accounts.models import DEFAULT_PROJECT_STAGE_SET_SETTING_CODE, AcademicYear, Semester, Settings
 
 DEFAULT_FILENAME = "app_settings.csv"
 REQUIRED_COLUMNS = ("code", "description", "value")
@@ -17,7 +17,8 @@ class Command(BaseCommand):
         "Импорт настроек (Settings) из CSV: колонки code, description, value. "
         "По умолчанию: accounts/data/app_settings.csv. "
         "Типичные ключи: active_semester_code, next_semester_code (код семестра), "
-        "active_academic_year_code (код учебного года), admin_email."
+        "active_academic_year_code (код учебного года), admin_email, "
+        "default_project_stage_set_id (ID набора этапов)."
     )
 
     def add_arguments(self, parser):
@@ -54,9 +55,17 @@ class Command(BaseCommand):
                 else:
                     value = str(value).strip()
 
+                defaults = {"description": description, "value": value}
+                if (
+                    code == DEFAULT_PROJECT_STAGE_SET_SETTING_CODE
+                    and not value
+                    and not options.get("file")
+                ):
+                    # The stock CSV creates the setting without assigning a set.
+                    defaults.pop("value")
                 _, was_created = Settings.objects.update_or_create(
                     code=code,
-                    defaults={"description": description, "value": value},
+                    defaults=defaults,
                 )
                 if was_created:
                     created += 1
