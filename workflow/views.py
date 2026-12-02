@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -15,6 +17,7 @@ from workflow.models import ActivityArea, TaskStatus
 from workflow.serializers import (
     ActivityAreaSerializer,
     ProjectTaskCreateSerializer,
+    ProjectTaskMoveStageSerializer,
     TaskStatusSerializer,
 )
 from workflow.services.task_history_service import ProjectTaskHistoryService
@@ -56,6 +59,19 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
 )
 
 
+@contextmanager
+def _map_domain_errors():
+    """Преобразует доменные исключения workflow в DRF-исключения."""
+    try:
+        yield
+    except WorkflowNotFoundError as exc:
+        raise NotFound(exc.message) from exc
+    except WorkflowPermissionError as exc:
+        raise PermissionDenied(exc.message) from exc
+    except WorkflowValidationError as exc:
+        raise ValidationError(exc.errors) from exc
+
+
 class TaskStatusListView(ListAPIView):
     queryset = TaskStatus.objects.all()
     serializer_class = TaskStatusSerializer
@@ -80,20 +96,36 @@ class ProjectTaskCreateView(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         dto = CreateProjectTaskInputDTO.from_validated_data(serializer.validated_data)
 
-        try:
+        with _map_domain_errors():
             task_dto = ProjectTaskService().create_task(
                 actor=request.user,
                 team_semester_id=team_semester_id,
                 data=dto,
             )
-        except WorkflowNotFoundError as exc:
-            raise NotFound(exc.message) from exc
-        except WorkflowPermissionError as exc:
-            raise PermissionDenied(exc.message) from exc
-        except WorkflowValidationError as exc:
-            raise ValidationError(exc.errors) from exc
 
         return Response(task_dto.to_dict(), status=status.HTTP_201_CREATED)
+
+
+class ProjectTaskMoveStageView(GenericAPIView):
+    serializer_class = ProjectTaskMoveStageSerializer
+
+    @extend_schema(
+        request=ProjectTaskMoveStageSerializer,
+        responses={200: _PROJECT_TASK_RESPONSE_SCHEMA},
+    )
+    def patch(self, request, team_semester_id, task_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with _map_domain_errors():
+            task_dto = ProjectTaskService().move_task_stage(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                stage_id=serializer.validated_data["stage_id"],
+            )
+
+        return Response(task_dto.to_dict(), status=status.HTTP_200_OK)
 
 
 class ProjectTaskHistoryPagination(CursorPagination):
@@ -108,16 +140,12 @@ class ProjectTaskHistoryView(GenericAPIView):
 
     @extend_schema(responses={200: type(_PROJECT_TASK_EVENT_SCHEMA)(many=True)})
     def get(self, request, team_semester_id, task_id):
-        try:
+        with _map_domain_errors():
             queryset = ProjectTaskHistoryService().get_task_history_queryset(
                 actor=request.user,
                 team_semester_id=team_semester_id,
                 task_id=task_id,
             )
-        except WorkflowNotFoundError as exc:
-            raise NotFound(exc.message) from exc
-        except WorkflowPermissionError as exc:
-            raise PermissionDenied(exc.message) from exc
 
         page = self.paginate_queryset(queryset)
         if page is not None:

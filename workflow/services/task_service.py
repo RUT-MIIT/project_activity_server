@@ -6,6 +6,7 @@ from typing import Any
 
 from django.db import transaction
 
+from teams.models import TeamSemester
 from workflow.constants import PLANNED_STATUS_ID
 from workflow.domain.exceptions import (
     WorkflowNotFoundError,
@@ -13,8 +14,11 @@ from workflow.domain.exceptions import (
     WorkflowValidationError,
 )
 from workflow.domain.stage_sets import resolve_project_stage_set
-from workflow.domain.task_access import can_create_project_task
-from workflow.domain.task_history import record_task_creation
+from workflow.domain.task_access import (
+    can_create_project_task,
+    can_move_project_task,
+)
+from workflow.domain.task_history import capture_task_update, record_task_creation
 from workflow.dto.task import CreateProjectTaskInputDTO, ProjectTaskDTO
 from workflow.repositories.reference_repository import WorkflowReferenceRepository
 from workflow.repositories.task_repository import WorkflowTaskRepository
@@ -31,6 +35,19 @@ class ProjectTaskService:
     ) -> None:
         self.task_repo = task_repo or WorkflowTaskRepository()
         self.reference_repo = reference_repo or WorkflowReferenceRepository()
+
+    def _validate_stage_in_active_set(
+        self, team_semester: TeamSemester, stage_id: int
+    ) -> None:
+        stage_set = resolve_project_stage_set(
+            team_semester, reference_repo=self.reference_repo
+        )
+        if stage_set is None or not self.reference_repo.stage_exists_in_set(
+            stage_set, stage_id
+        ):
+            raise WorkflowValidationError(
+                {"stage_id": "Этап не входит в действующий набор команды."}
+            )
 
     @transaction.atomic
     def create_task(
@@ -50,15 +67,7 @@ class ProjectTaskService:
                 {"team_semester_id": "Команда ещё не записана на проект."}
             )
 
-        stage_set = resolve_project_stage_set(
-            team_semester, reference_repo=self.reference_repo
-        )
-        if stage_set is None or not self.reference_repo.stage_exists_in_set(
-            stage_set, data.stage_id
-        ):
-            raise WorkflowValidationError(
-                {"stage_id": "Этап не входит в действующий набор команды."}
-            )
+        self._validate_stage_in_active_set(team_semester, data.stage_id)
         if data.start_date and data.due_date < data.start_date:
             raise WorkflowValidationError(
                 {"due_date": "Дата окончания должна быть не раньше даты начала."}
@@ -98,4 +107,34 @@ class ProjectTaskService:
             is_required=False,
         )
         record_task_creation(task, actor=actor, task_repo=self.task_repo)
+        return ProjectTaskDTO(task)
+
+    @transaction.atomic
+    def move_task_stage(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        task_id: int,
+        stage_id: int,
+    ) -> ProjectTaskDTO:
+        task = self.task_repo.get_task_with_team_semester_for_update(
+            task_id, team_semester_id
+        )
+        if task is None:
+            raise WorkflowNotFoundError("Задача не найдена.")
+        if not can_move_project_task(actor, task):
+            raise WorkflowPermissionError("Нет доступа к перемещению этой задачи.")
+        if task.is_required:
+            raise WorkflowValidationError(
+                {"isRequired": "Обязательную задачу нельзя перемещать между столбцами."}
+            )
+        self._validate_stage_in_active_set(task.team_semester, stage_id)
+
+        if task.stage_id != stage_id:
+            with capture_task_update(
+                task.pk, actor=actor, task_repo=self.task_repo
+            ) as locked_task:
+                self.task_repo.update_task_stage(locked_task, stage_id)
+            task.refresh_from_db()
         return ProjectTaskDTO(task)

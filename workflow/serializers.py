@@ -49,3 +49,9 @@ class ProjectTaskCreateSerializer(serializers.Serializer):
     )
     start_date = TaskDateField(required=False, allow_null=True)
     due_date = TaskDateField()
+
+
+class ProjectTaskMoveStageSerializer(serializers.Serializer):
+    """Лёгкий input-сериализатор для перемещения карточки в другой этап."""
+
+    stage_id = TaskIdentifierField()

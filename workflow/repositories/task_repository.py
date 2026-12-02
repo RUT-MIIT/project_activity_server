@@ -64,8 +64,23 @@ class WorkflowTaskRepository:
             .first()
         )
 
+    def get_task_with_team_semester_for_update(
+        self, task_id: int, team_semester_id: int
+    ) -> ProjectTask | None:
+        return (
+            ProjectTask.objects.select_for_update()
+            .select_related("team_semester", "team_semester__semester")
+            .filter(pk=task_id, team_semester_id=team_semester_id)
+            .first()
+        )
+
     def get_task_for_update(self, task_id: int) -> ProjectTask:
         return ProjectTask.objects.select_for_update().get(pk=task_id)
+
+    def update_task_stage(self, task: ProjectTask, stage_id: int) -> ProjectTask:
+        task.stage_id = stage_id
+        task.save(update_fields=["stage"])
+        return task
 
     def get_task_events_queryset(self, task_id: int) -> QuerySet[ProjectTaskEvent]:
         return ProjectTaskEvent.objects.filter(task_id=task_id)
