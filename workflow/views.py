@@ -12,12 +12,17 @@ from workflow.domain.exceptions import (
     WorkflowPermissionError,
     WorkflowValidationError,
 )
-from workflow.dto.task import CreateProjectTaskInputDTO, ProjectTaskEventDTO
+from workflow.dto.task import (
+    CreateProjectTaskInputDTO,
+    ProjectTaskEventDTO,
+    UpdateProjectTaskInputDTO,
+)
 from workflow.models import ActivityArea, TaskStatus
 from workflow.serializers import (
     ActivityAreaSerializer,
     ProjectTaskCreateSerializer,
     ProjectTaskMoveStageSerializer,
+    ProjectTaskUpdateSerializer,
     TaskStatusSerializer,
 )
 from workflow.services.task_history_service import ProjectTaskHistoryService
@@ -104,6 +109,29 @@ class ProjectTaskCreateView(GenericAPIView):
             )
 
         return Response(task_dto.to_dict(), status=status.HTTP_201_CREATED)
+
+
+class ProjectTaskUpdateView(GenericAPIView):
+    serializer_class = ProjectTaskUpdateSerializer
+
+    @extend_schema(
+        request=ProjectTaskUpdateSerializer,
+        responses={200: _PROJECT_TASK_RESPONSE_SCHEMA},
+    )
+    def patch(self, request, team_semester_id, task_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dto = UpdateProjectTaskInputDTO.from_validated_data(serializer.validated_data)
+
+        with _map_domain_errors():
+            task_dto = ProjectTaskService().update_task(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                data=dto,
+            )
+
+        return Response(task_dto.to_dict(), status=status.HTTP_200_OK)
 
 
 class ProjectTaskMoveStageView(GenericAPIView):

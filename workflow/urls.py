@@ -5,6 +5,7 @@ from workflow.views import (
     ProjectTaskCreateView,
     ProjectTaskHistoryView,
     ProjectTaskMoveStageView,
+    ProjectTaskUpdateView,
     TaskStatusListView,
 )
 
@@ -14,6 +15,11 @@ urlpatterns = [
     path("task-statuses/", TaskStatusListView.as_view(), name="task-statuses"),
     path("activity-areas/", ActivityAreaListView.as_view(), name="activity-areas"),
     path("team-semesters/<int:team_semester_id>/tasks/", ProjectTaskCreateView.as_view(), name="task-create"),
+    path(
+        "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/",
+        ProjectTaskUpdateView.as_view(),
+        name="task-update",
+    ),
     path(
         "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/stage/",
         ProjectTaskMoveStageView.as_view(),

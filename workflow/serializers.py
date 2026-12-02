@@ -32,15 +32,16 @@ class TaskIdentifierField(serializers.IntegerField):
         super().__init__(min_value=1, max_value=2**63 - 1, **kwargs)
 
 
+_STATUS_ID_CHOICES = [identifier for identifier, _ in STARTER_STATUSES]
+
+
 class ProjectTaskCreateSerializer(serializers.Serializer):
     """Лёгкий input-сериализатор: только валидация типов и формата полей."""
 
     title = serializers.CharField(max_length=255)
     description = serializers.CharField()
     stage_id = TaskIdentifierField()
-    status_id = serializers.ChoiceField(
-        choices=[identifier for identifier, _ in STARTER_STATUSES]
-    )
+    status_id = serializers.ChoiceField(choices=_STATUS_ID_CHOICES)
     assignee_ids = serializers.ListField(
         child=TaskIdentifierField(), required=False, default=list
     )
@@ -49,6 +50,20 @@ class ProjectTaskCreateSerializer(serializers.Serializer):
     )
     start_date = TaskDateField(required=False, allow_null=True)
     due_date = TaskDateField()
+
+
+class ProjectTaskUpdateSerializer(serializers.Serializer):
+    """Лёгкий input-сериализатор для частичного редактирования карточки задачи."""
+
+    title = serializers.CharField(max_length=255, required=False)
+    description = serializers.CharField(required=False)
+    status_id = serializers.ChoiceField(choices=_STATUS_ID_CHOICES, required=False)
+    assignee_ids = serializers.ListField(child=TaskIdentifierField(), required=False)
+    activity_area_ids = serializers.ListField(
+        child=TaskIdentifierField(), allow_empty=False, required=False
+    )
+    start_date = TaskDateField(required=False, allow_null=True)
+    due_date = TaskDateField(required=False)
 
 
 class ProjectTaskMoveStageSerializer(serializers.Serializer):

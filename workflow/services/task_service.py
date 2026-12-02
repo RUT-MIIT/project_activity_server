@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from django.db import transaction
@@ -16,12 +17,21 @@ from workflow.domain.exceptions import (
 from workflow.domain.stage_sets import resolve_project_stage_set
 from workflow.domain.task_access import (
     can_create_project_task,
+    can_edit_project_task,
     can_move_project_task,
 )
 from workflow.domain.task_history import capture_task_update, record_task_creation
-from workflow.dto.task import CreateProjectTaskInputDTO, ProjectTaskDTO
+from workflow.dto.task import (
+    CreateProjectTaskInputDTO,
+    ProjectTaskDTO,
+    UpdateProjectTaskInputDTO,
+)
+from workflow.models import ProjectTask
 from workflow.repositories.reference_repository import WorkflowReferenceRepository
 from workflow.repositories.task_repository import WorkflowTaskRepository
+
+_REQUIRED_TASK_EDITABLE_FIELDS = frozenset({"status_id", "assignee_ids"})
+_SCALAR_EDIT_FIELDS = ("title", "description", "status_id", "start_date", "due_date")
 
 
 class ProjectTaskService:
@@ -49,6 +59,104 @@ class ProjectTaskService:
                 {"stage_id": "Этап не входит в действующий набор команды."}
             )
 
+    def _validate_dates(self, start_date: date | None, due_date: date) -> None:
+        if start_date and due_date < start_date:
+            raise WorkflowValidationError(
+                {"due_date": "Дата окончания должна быть не раньше даты начала."}
+            )
+
+    def _validate_status(self, status_id: int) -> None:
+        if not self.reference_repo.task_status_exists(status_id):
+            raise WorkflowValidationError({"status_id": "Статус не найден."})
+
+    def _validate_activity_areas(self, activity_area_ids: list[int]) -> None:
+        areas = set(activity_area_ids)
+        if not areas:
+            raise WorkflowValidationError(
+                {"activity_area_ids": "Укажите хотя бы одну сферу деятельности."}
+            )
+        existing_areas = self.reference_repo.get_existing_activity_area_ids(areas)
+        if areas != existing_areas:
+            raise WorkflowValidationError(
+                {"activity_area_ids": "Сфера деятельности не найдена."}
+            )
+
+    def _validate_status_requires_assignee(
+        self, status_id: int, assignee_ids: set[int]
+    ) -> None:
+        if not assignee_ids and status_id != PLANNED_STATUS_ID:
+            raise WorkflowValidationError(
+                {"assignee_ids": "Для этого статуса нужен исполнитель."}
+            )
+
+    def _validate_team_assignees(
+        self, team_semester: TeamSemester, assignee_ids: set[int]
+    ) -> None:
+        if not assignee_ids:
+            return
+        members = self.task_repo.get_team_member_user_ids(team_semester, assignee_ids)
+        if assignee_ids - {team_semester.captain_id} - members:
+            raise WorkflowValidationError(
+                {"assignee_ids": "Исполнители должны входить в команду в этом семестре."}
+            )
+
+    def _resolve_editable_fields(
+        self, task: ProjectTask, provided_fields: frozenset[str]
+    ) -> frozenset[str]:
+        if not task.is_required:
+            return provided_fields
+        allowed_fields = provided_fields & _REQUIRED_TASK_EDITABLE_FIELDS
+        forbidden_fields = provided_fields - _REQUIRED_TASK_EDITABLE_FIELDS
+        if not allowed_fields and forbidden_fields:
+            raise WorkflowValidationError(
+                {
+                    "isRequired": (
+                        "В обязательной задаче можно изменять только "
+                        "исполнителей и статус."
+                    )
+                }
+            )
+        return allowed_fields
+
+    def _validate_task_update(
+        self,
+        task: ProjectTask,
+        data: UpdateProjectTaskInputDTO,
+        effective_fields: frozenset[str],
+    ) -> None:
+        if "start_date" in effective_fields or "due_date" in effective_fields:
+            start_date = (
+                data.start_date if "start_date" in effective_fields else task.start_date
+            )
+            due_date = (
+                data.due_date if "due_date" in effective_fields else task.due_date
+            )
+            assert due_date is not None
+            self._validate_dates(start_date, due_date)
+
+        if "status_id" in effective_fields:
+            assert data.status_id is not None
+            self._validate_status(data.status_id)
+
+        if "activity_area_ids" in effective_fields:
+            assert data.activity_area_ids is not None
+            self._validate_activity_areas(data.activity_area_ids)
+
+        if "assignee_ids" in effective_fields:
+            assert data.assignee_ids is not None
+            resulting_assignees = set(data.assignee_ids)
+            self._validate_team_assignees(task.team_semester, resulting_assignees)
+        else:
+            resulting_assignees = self.task_repo.get_task_assignee_ids(task)
+
+        resulting_status_id = (
+            data.status_id if "status_id" in effective_fields else task.status_id
+        )
+        assert resulting_status_id is not None
+        self._validate_status_requires_assignee(
+            resulting_status_id, resulting_assignees
+        )
+
     @transaction.atomic
     def create_task(
         self,
@@ -68,30 +176,13 @@ class ProjectTaskService:
             )
 
         self._validate_stage_in_active_set(team_semester, data.stage_id)
-        if data.start_date and data.due_date < data.start_date:
-            raise WorkflowValidationError(
-                {"due_date": "Дата окончания должна быть не раньше даты начала."}
-            )
-        if not self.reference_repo.task_status_exists(data.status_id):
-            raise WorkflowValidationError({"status_id": "Статус не найден."})
-
-        areas = set(data.activity_area_ids)
-        existing_areas = self.reference_repo.get_existing_activity_area_ids(areas)
-        if areas != existing_areas:
-            raise WorkflowValidationError(
-                {"activity_area_ids": "Сфера деятельности не найдена."}
-            )
+        self._validate_dates(data.start_date, data.due_date)
+        self._validate_status(data.status_id)
+        self._validate_activity_areas(data.activity_area_ids)
 
         assignees = set(data.assignee_ids)
-        if not assignees and data.status_id != PLANNED_STATUS_ID:
-            raise WorkflowValidationError(
-                {"assignee_ids": "Для этого статуса нужен исполнитель."}
-            )
-        members = self.task_repo.get_team_member_user_ids(team_semester, assignees)
-        if assignees - {team_semester.captain_id} - members:
-            raise WorkflowValidationError(
-                {"assignee_ids": "Исполнители должны входить в команду в этом семестре."}
-            )
+        self._validate_status_requires_assignee(data.status_id, assignees)
+        self._validate_team_assignees(team_semester, assignees)
 
         task = self.task_repo.create_project_task(
             team_semester=team_semester,
@@ -107,6 +198,51 @@ class ProjectTaskService:
             is_required=False,
         )
         record_task_creation(task, actor=actor, task_repo=self.task_repo)
+        return ProjectTaskDTO(task)
+
+    @transaction.atomic
+    def update_task(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        task_id: int,
+        data: UpdateProjectTaskInputDTO,
+    ) -> ProjectTaskDTO:
+        task = self.task_repo.get_task_with_team_semester_for_update(
+            task_id, team_semester_id
+        )
+        if task is None:
+            raise WorkflowNotFoundError("Задача не найдена.")
+        if not can_edit_project_task(actor, task):
+            raise WorkflowPermissionError("Нет доступа к редактированию этой задачи.")
+
+        effective_fields = self._resolve_editable_fields(task, data.provided_fields)
+        if not effective_fields:
+            return ProjectTaskDTO(task)
+
+        self._validate_task_update(task, data, effective_fields)
+
+        scalar_fields = {
+            field: getattr(data, field)
+            for field in _SCALAR_EDIT_FIELDS
+            if field in effective_fields
+        }
+        assignee_ids = data.assignee_ids if "assignee_ids" in effective_fields else None
+        activity_area_ids = (
+            data.activity_area_ids if "activity_area_ids" in effective_fields else None
+        )
+
+        with capture_task_update(
+            task.pk, actor=actor, task_repo=self.task_repo
+        ) as locked_task:
+            self.task_repo.update_project_task(
+                locked_task,
+                scalar_fields=scalar_fields,
+                assignee_ids=assignee_ids,
+                activity_area_ids=activity_area_ids,
+            )
+        task.refresh_from_db()
         return ProjectTaskDTO(task)
 
     @transaction.atomic

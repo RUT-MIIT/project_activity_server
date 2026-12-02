@@ -38,6 +38,39 @@ class CreateProjectTaskInputDTO:
         )
 
 
+@dataclass(frozen=True)
+class UpdateProjectTaskInputDTO:
+    """Входные данные для частичного редактирования задачи проекта."""
+
+    provided_fields: frozenset[str]
+    title: str | None = None
+    description: str | None = None
+    status_id: int | None = None
+    assignee_ids: list[int] | None = None
+    activity_area_ids: list[int] | None = None
+    start_date: date | None = None
+    due_date: date | None = None
+
+    @classmethod
+    def from_validated_data(cls, data: dict[str, Any]) -> UpdateProjectTaskInputDTO:
+        return cls(
+            provided_fields=frozenset(data.keys()),
+            title=data.get("title"),
+            description=data.get("description"),
+            status_id=data.get("status_id"),
+            assignee_ids=(
+                list(data["assignee_ids"]) if "assignee_ids" in data else None
+            ),
+            activity_area_ids=(
+                list(data["activity_area_ids"])
+                if "activity_area_ids" in data
+                else None
+            ),
+            start_date=data.get("start_date"),
+            due_date=data.get("due_date"),
+        )
+
+
 class ProjectTaskDTO:
     """DTO ответа с данными задачи проекта."""
 

@@ -10,6 +10,15 @@ from teams.models import TeamSemester
 from workflow.models import ProjectTask, ProjectTaskEvent
 
 
+_SCALAR_TASK_UPDATE_FIELDS = {
+    "title": "title",
+    "description": "description",
+    "status_id": "status",
+    "start_date": "start_date",
+    "due_date": "due_date",
+}
+
+
 class WorkflowTaskRepository:
     """ORM-операции над задачами проекта и их событиями."""
 
@@ -80,6 +89,29 @@ class WorkflowTaskRepository:
     def update_task_stage(self, task: ProjectTask, stage_id: int) -> ProjectTask:
         task.stage_id = stage_id
         task.save(update_fields=["stage"])
+        return task
+
+    def get_task_assignee_ids(self, task: ProjectTask) -> set[int]:
+        return set(task.assignees.values_list("pk", flat=True))
+
+    def update_project_task(
+        self,
+        task: ProjectTask,
+        *,
+        scalar_fields: dict[str, Any],
+        assignee_ids: list[int] | None = None,
+        activity_area_ids: list[int] | None = None,
+    ) -> ProjectTask:
+        if scalar_fields:
+            update_fields: list[str] = []
+            for field_name, value in scalar_fields.items():
+                setattr(task, field_name, value)
+                update_fields.append(_SCALAR_TASK_UPDATE_FIELDS[field_name])
+            task.save(update_fields=update_fields)
+        if assignee_ids is not None:
+            task.assignees.set(assignee_ids)
+        if activity_area_ids is not None:
+            task.activity_areas.set(activity_area_ids)
         return task
 
     def get_task_events_queryset(self, task_id: int) -> QuerySet[ProjectTaskEvent]:
