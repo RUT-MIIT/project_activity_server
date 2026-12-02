@@ -1,6 +1,13 @@
 from django.contrib import admin
+from django.forms import BaseInlineFormSet, ModelForm
 
-from workflow.models import ActivityArea, TaskStatus
+from workflow.models import (
+    ActivityArea,
+    ProjectStage,
+    ProjectStageSet,
+    ProjectStageSetItem,
+    TaskStatus,
+)
 
 
 @admin.register(TaskStatus)
@@ -17,3 +24,72 @@ class ActivityAreaAdmin(admin.ModelAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         return ("id",) if obj is not None else ()
+
+
+@admin.register(ProjectStage)
+class ProjectStageAdmin(admin.ModelAdmin):
+    list_display = ("title",)
+    search_fields = ("title",)
+
+
+class ProjectStageSetItemForm(ModelForm):
+    def validate_constraints(self):
+        # The inline formset checks uniqueness across the submitted rows.
+        # Checking each row against the old database values prevents swaps.
+        pass
+
+
+class ProjectStageSetItemFormSet(BaseInlineFormSet):
+    def save(self, commit=True):
+        if commit and not self.instance._state.adding:
+            self.release_occupied_slots()
+        return super().save(commit=commit)
+
+    def release_occupied_slots(self):
+        # Django Admin saves the parent and its inlines in one transaction.
+        deleted_forms = set(self.deleted_forms)
+        remove_ids = []
+        move_ids = []
+        final_positions = set()
+        for form in self.forms:
+            if form in deleted_forms:
+                if form.instance.pk:
+                    remove_ids.append(form.instance.pk)
+                continue
+            if not form.cleaned_data:
+                continue
+            final_positions.add(form.cleaned_data["position"])
+            if not form.instance.pk:
+                continue
+            if "stage" in form.changed_data:
+                # The form saves this membership again with the same primary key.
+                remove_ids.append(form.instance.pk)
+            elif "position" in form.changed_data:
+                move_ids.append(form.instance.pk)
+
+        items = self.instance.items.using(self.instance._state.db)
+        if remove_ids:
+            items.filter(pk__in=remove_ids).delete()
+        if move_ids:
+            occupied = final_positions | set(items.values_list("position", flat=True))
+            temporary_position = 1
+            for item_id in move_ids:
+                while temporary_position in occupied:
+                    temporary_position += 1
+                items.filter(pk=item_id).update(position=temporary_position)
+                temporary_position += 1
+
+
+class ProjectStageSetItemInline(admin.TabularInline):
+    model = ProjectStageSetItem
+    form = ProjectStageSetItemForm
+    formset = ProjectStageSetItemFormSet
+    fields = ("stage", "position")
+    extra = 1
+
+
+@admin.register(ProjectStageSet)
+class ProjectStageSetAdmin(admin.ModelAdmin):
+    list_display = ("title",)
+    search_fields = ("title",)
+    inlines = (ProjectStageSetItemInline,)
