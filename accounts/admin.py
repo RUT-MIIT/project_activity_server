@@ -264,6 +264,7 @@ class SettingsAdmin(admin.ModelAdmin):
 @admin.register(Semester)
 class SemesterAdmin(admin.ModelAdmin):
     list_display = ("id", "code", "name", "position", "academic_year")
+    autocomplete_fields = ("default_project_stage_set",)
     search_fields = ("code", "name")
     list_filter = ("academic_year",)
     ordering = ("position",)

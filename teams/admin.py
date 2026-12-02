@@ -290,12 +290,14 @@ class TeamSemesterAdmin(admin.ModelAdmin):
         "mentors",
         "project_application",
         "project_track",
+        "project_stage_set",
     )
     fields = (
         "team",
         "semester",
         "project_track",
         "project_application",
+        "project_stage_set",
         "status",
         "captain",
         "mentors",

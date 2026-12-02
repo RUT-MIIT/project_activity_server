@@ -394,6 +394,14 @@ class Semester(models.Model):
     )
     name = models.CharField(max_length=255, verbose_name="Название семестра")
     position = models.PositiveIntegerField(verbose_name="Позиция для сортировки")
+    default_project_stage_set = models.ForeignKey(
+        "workflow.ProjectStageSet",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="default_for_semesters",
+        verbose_name="Базовый набор этапов",
+    )
     academic_year = models.ForeignKey(
         AcademicYear,
         on_delete=models.SET_NULL,

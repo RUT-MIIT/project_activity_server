@@ -282,6 +282,14 @@ class TeamSemester(models.Model):
         related_name="team_semesters",
         verbose_name="Семестр",
     )
+    project_stage_set = models.ForeignKey(
+        "workflow.ProjectStageSet",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assigned_team_semesters",
+        verbose_name="Индивидуальный набор этапов",
+    )
     project_track = models.ForeignKey(
         "showcase.ProjectTrack",
         on_delete=models.PROTECT,
