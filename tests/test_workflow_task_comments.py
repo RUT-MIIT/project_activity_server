@@ -630,4 +630,4 @@ def test_comments_and_history_openapi_schema():
     kind_schema = components["ProjectTaskEvent"]["properties"]["kind"]
     if "$ref" in kind_schema:
         kind_schema = components[kind_schema["$ref"].rsplit("/", 1)[-1]]
-    assert set(kind_schema["enum"]) == {"created", "updated", "comment_added"}
+    assert {"created", "updated", "comment_added"} <= set(kind_schema["enum"])

@@ -1,11 +1,14 @@
 from contextlib import contextmanager
 from typing import Any
 
-from drf_spectacular.utils import extend_schema, inline_serializer
+from django.http import FileResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.generics import GenericAPIView, ListAPIView
 from rest_framework.pagination import CursorPagination
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from workflow.domain.exceptions import (
@@ -18,15 +21,17 @@ from workflow.dto.task import (
     ProjectTaskEventDTO,
     UpdateProjectTaskInputDTO,
 )
-from workflow.models import ActivityArea, TaskStatus
+from workflow.models import ActivityArea, ProjectTaskArtifact, TaskStatus
 from workflow.serializers import (
     ActivityAreaSerializer,
+    ProjectTaskArtifactCreateSerializer,
     ProjectTaskCommentWriteSerializer,
     ProjectTaskCreateSerializer,
     ProjectTaskMoveStageSerializer,
     ProjectTaskUpdateSerializer,
     TaskStatusSerializer,
 )
+from workflow.services.task_artifact_service import ProjectTaskArtifactService
 from workflow.services.task_comment_service import ProjectTaskCommentService
 from workflow.services.task_history_service import ProjectTaskHistoryService
 from workflow.services.task_service import ProjectTaskService
@@ -54,7 +59,7 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
     fields={
         "id": serializers.IntegerField(),
         "kind": serializers.ChoiceField(
-            choices=["created", "updated", "comment_added"]
+            choices=["created", "updated", "comment_added", "artifact_added"]
         ),
         "created_at": serializers.DateTimeField(),
         "actor": inline_serializer(
@@ -65,6 +70,30 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
             },
         ),
         "changes": serializers.JSONField(),
+    },
+)
+
+_PROJECT_TASK_ARTIFACT_SCHEMA = inline_serializer(
+    name="ProjectTaskArtifact",
+    fields={
+        "id": serializers.IntegerField(),
+        "task_id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "type": serializers.ChoiceField(choices=ProjectTaskArtifact.Type.values),
+        "url": serializers.CharField(),
+        "original_name": serializers.CharField(allow_null=True),
+        "mime_type": serializers.CharField(allow_null=True),
+        "size": serializers.IntegerField(allow_null=True),
+        "author": inline_serializer(
+            name="ProjectTaskArtifactAuthor",
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "created_at": serializers.DateTimeField(),
     },
 )
 
@@ -281,3 +310,87 @@ class ProjectTaskCommentDetailView(GenericAPIView):
             )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProjectTaskArtifactListCreateView(GenericAPIView):
+    serializer_class = ProjectTaskArtifactCreateSerializer
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: type(_PROJECT_TASK_ARTIFACT_SCHEMA)(many=True)})
+    def get(self, request, team_semester_id, task_id):
+        with _map_domain_errors():
+            artifacts = ProjectTaskArtifactService().list_artifacts(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+            )
+
+        payload = [artifact.to_dict() for artifact in artifacts]
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        request={
+            "application/json": ProjectTaskArtifactCreateSerializer,
+            "multipart/form-data": ProjectTaskArtifactCreateSerializer,
+        },
+        responses={201: _PROJECT_TASK_ARTIFACT_SCHEMA},
+    )
+    def post(self, request, team_semester_id, task_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with _map_domain_errors():
+            artifact_dto = ProjectTaskArtifactService().add_artifact(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                artifact_type=serializer.validated_data["type"],
+                title=serializer.validated_data["title"],
+                url=serializer.validated_data.get("url"),
+                uploaded_file=serializer.validated_data.get("file"),
+            )
+
+        return Response(artifact_dto.to_dict(), status=status.HTTP_201_CREATED)
+
+
+class ProjectTaskArtifactDownloadView(GenericAPIView):
+    serializer_class = type(_PROJECT_TASK_ARTIFACT_SCHEMA)
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="inline",
+                type=OpenApiTypes.BOOL,
+                required=False,
+                description=(
+                    "Если передано 1 или true — отдавать безопасные PDF и растровые "
+                    "изображения с Content-Disposition: inline."
+                ),
+            )
+        ],
+        responses={200: OpenApiTypes.BINARY},
+    )
+    def get(self, request, team_semester_id, task_id, artifact_id):
+        inline_raw = (request.query_params.get("inline") or "").strip().lower()
+        inline = inline_raw in {"1", "true"}
+
+        with _map_domain_errors():
+            download = ProjectTaskArtifactService().open_artifact_file(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                artifact_id=artifact_id,
+                inline=inline,
+            )
+
+        response = FileResponse(
+            download.file_handle,
+            as_attachment=download.as_attachment,
+            filename=download.filename,
+            content_type=download.content_type,
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

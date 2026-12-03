@@ -6,3 +6,34 @@ STARTER_STATUSES = (
     (4, "В архиве"),
 )
 COMMENT_MAX_LENGTH = 2000
+
+ARTIFACT_TITLE_MAX_LENGTH = 255
+ARTIFACT_URL_MAX_LENGTH = 2048
+ARTIFACT_MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
+ARTIFACT_ALLOWED_EXTENSIONS = frozenset(
+    {
+        "pdf",
+        "doc",
+        "docx",
+        "xls",
+        "xlsx",
+        "ppt",
+        "pptx",
+        "odt",
+        "ods",
+        "odp",
+        "rtf",
+        "txt",
+        "md",
+        "csv",
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "gif",
+        "zip",
+        "rar",
+        "7z",
+    }
+)
+ARTIFACT_INLINE_EXTENSIONS = frozenset({"pdf", "png", "jpg", "jpeg", "webp", "gif"})

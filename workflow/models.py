@@ -1,3 +1,6 @@
+import posixpath
+import uuid
+
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -93,11 +96,56 @@ class ProjectTaskComment(models.Model):
         ]
 
 
+def task_artifact_upload_to(instance: "ProjectTaskArtifact", filename: str) -> str:
+    """Формирует безопасный S3-совместимый ключ без пользовательских символов."""
+    base_name = posixpath.basename(filename.replace("\\", "/"))
+    _, raw_ext = posixpath.splitext(base_name)
+    ext = raw_ext.lower()
+    team_semester_id = instance.task.team_semester_id
+    return (
+        f"workflow/task_artifacts/"
+        f"ts_{team_semester_id}/task_{instance.task_id}/{uuid.uuid4().hex}{ext}"
+    )
+
+
+class ProjectTaskArtifact(models.Model):
+    class Type(models.TextChoices):
+        FILE = "file", "Файл"
+        LINK = "link", "Ссылка"
+
+    task = models.ForeignKey(
+        ProjectTask, on_delete=models.CASCADE, related_name="artifacts"
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    type = models.CharField(max_length=8, choices=Type.choices)
+    title = models.CharField(max_length=255)
+    external_url = models.URLField(max_length=2048, null=True, blank=True)
+    file = models.FileField(
+        upload_to=task_artifact_upload_to,
+        max_length=500,
+        null=True,
+        blank=True,
+    )
+    original_name = models.CharField(max_length=255, null=True, blank=True)
+    mime_type = models.CharField(max_length=255, null=True, blank=True)
+    file_size = models.PositiveBigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        indexes = [
+            models.Index(fields=["task", "-id"], name="workflow_task_artifact_order")
+        ]
+
+
 class ProjectTaskEvent(models.Model):
     class Kind(models.TextChoices):
         CREATED = "created", "Создание"
         UPDATED = "updated", "Изменение"
         COMMENT_ADDED = "comment_added", "Добавление комментария"
+        ARTIFACT_ADDED = "artifact_added", "Добавление артефакта"
 
     task = models.ForeignKey(ProjectTask, on_delete=models.CASCADE, related_name="events")
     kind = models.CharField(max_length=32, choices=Kind.choices)

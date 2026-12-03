@@ -64,6 +64,16 @@ def can_delete_project_task_comment(user: User, comment: ProjectTaskComment) -> 
     return _can_manage_own_comment(user, comment)
 
 
+def can_view_project_task_artifacts(user: User, task: ProjectTask) -> bool:
+    """Проверяет право просмотра и скачивания артефактов задачи."""
+    return can_view_project_task(user, task.team_semester)
+
+
+def can_add_project_task_artifact(user: User, task: ProjectTask) -> bool:
+    """Проверяет право добавления артефакта к задаче."""
+    return can_view_project_task(user, task.team_semester)
+
+
 def _has_team_task_access(user: User, team_semester: TeamSemester) -> bool:
     role = get_role_code(user)
     if role in {"admin", "cpds"} or team_semester.captain_id == user.pk:

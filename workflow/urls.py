@@ -2,6 +2,8 @@ from django.urls import path
 
 from workflow.views import (
     ActivityAreaListView,
+    ProjectTaskArtifactDownloadView,
+    ProjectTaskArtifactListCreateView,
     ProjectTaskCommentDetailView,
     ProjectTaskCommentListCreateView,
     ProjectTaskCreateView,
@@ -41,5 +43,15 @@ urlpatterns = [
         "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/comments/<int:comment_id>/",
         ProjectTaskCommentDetailView.as_view(),
         name="task-comment-detail",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/artifacts/",
+        ProjectTaskArtifactListCreateView.as_view(),
+        name="task-artifacts",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/artifacts/<int:artifact_id>/download/",
+        ProjectTaskArtifactDownloadView.as_view(),
+        name="task-artifact-download",
     ),
 ]

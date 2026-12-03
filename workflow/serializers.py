@@ -3,8 +3,13 @@ import re
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from workflow.constants import COMMENT_MAX_LENGTH, STARTER_STATUSES
-from workflow.models import ActivityArea, TaskStatus
+from workflow.constants import (
+    ARTIFACT_TITLE_MAX_LENGTH,
+    ARTIFACT_URL_MAX_LENGTH,
+    COMMENT_MAX_LENGTH,
+    STARTER_STATUSES,
+)
+from workflow.models import ActivityArea, ProjectTaskArtifact, TaskStatus
 
 
 class TaskStatusSerializer(serializers.ModelSerializer):
@@ -76,3 +81,21 @@ class ProjectTaskCommentWriteSerializer(serializers.Serializer):
     """Лёгкий input-сериализатор для создания и редактирования комментария."""
 
     text = serializers.CharField(max_length=COMMENT_MAX_LENGTH)
+
+
+class ProjectTaskArtifactCreateSerializer(serializers.Serializer):
+    """Лёгкий input-сериализатор для добавления артефакта (ссылки или файла)."""
+
+    type = serializers.ChoiceField(choices=ProjectTaskArtifact.Type.values)
+    title = serializers.CharField(max_length=ARTIFACT_TITLE_MAX_LENGTH)
+    url = serializers.CharField(
+        max_length=ARTIFACT_URL_MAX_LENGTH,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    file = serializers.FileField(
+        required=False,
+        allow_null=True,
+        allow_empty_file=True,
+    )

@@ -10,16 +10,8 @@ from workflow.domain.task_access import (
     can_delete_project_task_comment,
     can_edit_project_task_comment,
 )
+from workflow.dto.common import serialize_workflow_author
 from workflow.models import ProjectTaskComment
-
-
-def _serialize_comment_author(author: Any) -> dict[str, Any]:
-    return {
-        "id": author.pk,
-        "first_name": author.first_name,
-        "last_name": author.last_name,
-        "full_name": author.get_full_name() or f"Пользователь №{author.pk}",
-    }
 
 
 class ProjectTaskCommentDTO:
@@ -35,7 +27,7 @@ class ProjectTaskCommentDTO:
         self.id = comment.pk
         self.task_id = comment.task_id
         self.text = comment.text
-        self.author = _serialize_comment_author(comment.author)
+        self.author = serialize_workflow_author(comment.author)
         self.created_at = timezone.localtime(comment.created_at).isoformat()
         self.updated_at = (
             timezone.localtime(comment.updated_at).isoformat()
