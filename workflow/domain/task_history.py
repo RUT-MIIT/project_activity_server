@@ -7,7 +7,7 @@ from typing import Any
 
 from django.db import transaction
 
-from workflow.models import ProjectTask, ProjectTaskEvent
+from workflow.models import ProjectTask, ProjectTaskComment, ProjectTaskEvent
 from workflow.repositories.task_repository import WorkflowTaskRepository
 
 
@@ -72,6 +72,34 @@ def record_task_creation(
         kind=ProjectTaskEvent.Kind.CREATED,
         actor=_person(actor),
         changes=build_creation_changes(task),
+    )
+
+
+def build_comment_addition_changes(comment: ProjectTaskComment) -> dict[str, Any]:
+    """Строит снимок добавленного комментария для события истории."""
+    return {
+        "comment": {
+            "before": None,
+            "after": {
+                "id": comment.pk,
+                "text": comment.text,
+            },
+        }
+    }
+
+
+def record_task_comment_creation(
+    comment: ProjectTaskComment,
+    *,
+    actor: Any,
+    task_repo: WorkflowTaskRepository | None = None,
+) -> ProjectTaskEvent:
+    repo = task_repo or WorkflowTaskRepository()
+    return repo.create_task_event(
+        task=comment.task,
+        kind=ProjectTaskEvent.Kind.COMMENT_ADDED,
+        actor=_person(actor),
+        changes=build_comment_addition_changes(comment),
     )
 
 

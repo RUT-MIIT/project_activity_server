@@ -75,13 +75,32 @@ class ProjectTask(models.Model):
     is_required = models.BooleanField(default=False)
 
 
+class ProjectTaskComment(models.Model):
+    task = models.ForeignKey(
+        ProjectTask, on_delete=models.CASCADE, related_name="comments"
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["task", "id"], name="workflow_task_comment_order")
+        ]
+
+
 class ProjectTaskEvent(models.Model):
     class Kind(models.TextChoices):
         CREATED = "created", "Создание"
         UPDATED = "updated", "Изменение"
+        COMMENT_ADDED = "comment_added", "Добавление комментария"
 
     task = models.ForeignKey(ProjectTask, on_delete=models.CASCADE, related_name="events")
-    kind = models.CharField(max_length=7, choices=Kind.choices)
+    kind = models.CharField(max_length=32, choices=Kind.choices)
     created_at = models.DateTimeField(auto_now_add=True)
     actor = models.JSONField()
     changes = models.JSONField()

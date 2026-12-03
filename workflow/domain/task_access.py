@@ -5,7 +5,7 @@ from __future__ import annotations
 from accounts.models import User
 from teams.domain.institute_access import get_role_code, get_user_institute_codes
 from teams.models import TeamSemester
-from workflow.models import ProjectTask
+from workflow.models import ProjectTask, ProjectTaskComment
 
 
 def can_create_project_task(user: User, team_semester: TeamSemester) -> bool:
@@ -36,6 +36,32 @@ def can_edit_project_task(user: User, task: ProjectTask) -> bool:
     if task.is_required and task.team_semester.members.filter(user_id=user.pk).exists():
         return True
     return _is_task_author_or_assignee(user, task)
+
+
+def can_view_project_task_comments(user: User, task: ProjectTask) -> bool:
+    """Проверяет право просмотра комментариев к задаче."""
+    return can_view_project_task(user, task.team_semester)
+
+
+def can_comment_project_task(user: User, task: ProjectTask) -> bool:
+    """Проверяет право добавления комментария к задаче."""
+    return can_view_project_task(user, task.team_semester)
+
+
+def _can_manage_own_comment(user: User, comment: ProjectTaskComment) -> bool:
+    if not can_view_project_task(user, comment.task.team_semester):
+        return False
+    return comment.author_id == user.pk
+
+
+def can_edit_project_task_comment(user: User, comment: ProjectTaskComment) -> bool:
+    """Проверяет право редактирования собственного комментария при активном доступе."""
+    return _can_manage_own_comment(user, comment)
+
+
+def can_delete_project_task_comment(user: User, comment: ProjectTaskComment) -> bool:
+    """Проверяет право удаления собственного комментария при активном доступе."""
+    return _can_manage_own_comment(user, comment)
 
 
 def _has_team_task_access(user: User, team_semester: TeamSemester) -> bool:

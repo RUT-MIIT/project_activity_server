@@ -3,7 +3,7 @@ import re
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from workflow.constants import STARTER_STATUSES
+from workflow.constants import COMMENT_MAX_LENGTH, STARTER_STATUSES
 from workflow.models import ActivityArea, TaskStatus
 
 
@@ -70,3 +70,9 @@ class ProjectTaskMoveStageSerializer(serializers.Serializer):
     """Лёгкий input-сериализатор для перемещения карточки в другой этап."""
 
     stage_id = TaskIdentifierField()
+
+
+class ProjectTaskCommentWriteSerializer(serializers.Serializer):
+    """Лёгкий input-сериализатор для создания и редактирования комментария."""
+
+    text = serializers.CharField(max_length=COMMENT_MAX_LENGTH)

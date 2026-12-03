@@ -5,3 +5,4 @@ STARTER_STATUSES = (
     (3, "Выполнено"),
     (4, "В архиве"),
 )
+COMMENT_MAX_LENGTH = 2000

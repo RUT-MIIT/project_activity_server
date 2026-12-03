@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from typing import Any
 
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
@@ -20,11 +21,13 @@ from workflow.dto.task import (
 from workflow.models import ActivityArea, TaskStatus
 from workflow.serializers import (
     ActivityAreaSerializer,
+    ProjectTaskCommentWriteSerializer,
     ProjectTaskCreateSerializer,
     ProjectTaskMoveStageSerializer,
     ProjectTaskUpdateSerializer,
     TaskStatusSerializer,
 )
+from workflow.services.task_comment_service import ProjectTaskCommentService
 from workflow.services.task_history_service import ProjectTaskHistoryService
 from workflow.services.task_service import ProjectTaskService
 
@@ -50,7 +53,9 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
     name="ProjectTaskEvent",
     fields={
         "id": serializers.IntegerField(),
-        "kind": serializers.ChoiceField(choices=["created", "updated"]),
+        "kind": serializers.ChoiceField(
+            choices=["created", "updated", "comment_added"]
+        ),
         "created_at": serializers.DateTimeField(),
         "actor": inline_serializer(
             name="ProjectTaskEventActor",
@@ -60,6 +65,29 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
             },
         ),
         "changes": serializers.JSONField(),
+    },
+)
+
+_PROJECT_TASK_COMMENT_SCHEMA = inline_serializer(
+    name="ProjectTaskComment",
+    fields={
+        "id": serializers.IntegerField(),
+        "task_id": serializers.IntegerField(),
+        "text": serializers.CharField(),
+        "author": inline_serializer(
+            name="ProjectTaskCommentAuthor",
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "created_at": serializers.DateTimeField(),
+        "updated_at": serializers.DateTimeField(allow_null=True),
+        "is_edited": serializers.BooleanField(),
+        "can_edit": serializers.BooleanField(),
+        "can_delete": serializers.BooleanField(),
     },
 )
 
@@ -182,3 +210,74 @@ class ProjectTaskHistoryView(GenericAPIView):
 
         payload = [ProjectTaskEventDTO(event).to_dict() for event in queryset]
         return Response(payload)
+
+
+class ProjectTaskCommentListCreateView(GenericAPIView):
+    serializer_class = ProjectTaskCommentWriteSerializer
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: type(_PROJECT_TASK_COMMENT_SCHEMA)(many=True)})
+    def get(self, request, team_semester_id, task_id):
+        with _map_domain_errors():
+            comments = ProjectTaskCommentService().list_comments(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+            )
+
+        payload = [comment.to_dict() for comment in comments]
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        request=ProjectTaskCommentWriteSerializer,
+        responses={201: _PROJECT_TASK_COMMENT_SCHEMA},
+    )
+    def post(self, request, team_semester_id, task_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with _map_domain_errors():
+            comment_dto = ProjectTaskCommentService().add_comment(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                text=serializer.validated_data["text"],
+            )
+
+        return Response(comment_dto.to_dict(), status=status.HTTP_201_CREATED)
+
+
+class ProjectTaskCommentDetailView(GenericAPIView):
+    serializer_class = ProjectTaskCommentWriteSerializer
+
+    @extend_schema(
+        request=ProjectTaskCommentWriteSerializer,
+        responses={200: _PROJECT_TASK_COMMENT_SCHEMA},
+    )
+    def patch(self, request, team_semester_id, task_id, comment_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with _map_domain_errors():
+            comment_dto = ProjectTaskCommentService().update_comment(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                comment_id=comment_id,
+                text=serializer.validated_data["text"],
+            )
+
+        return Response(comment_dto.to_dict(), status=status.HTTP_200_OK)
+
+    @extend_schema(responses={204: None})
+    def delete(self, request, team_semester_id, task_id, comment_id):
+        with _map_domain_errors():
+            ProjectTaskCommentService().delete_comment(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                comment_id=comment_id,
+            )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
