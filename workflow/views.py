@@ -186,6 +186,17 @@ _PROJECT_TASK_SUBTASK_SCHEMA = inline_serializer(
         "task_id": serializers.IntegerField(),
         "text": serializers.CharField(),
         "isCompleted": serializers.BooleanField(),
+        "completed_by": inline_serializer(
+            name="ProjectTaskSubtaskCompletedBy",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "completed_at": serializers.DateTimeField(allow_null=True),
         "assignee_ids": serializers.ListField(child=serializers.IntegerField()),
         "activity_area_ids": serializers.ListField(child=serializers.IntegerField()),
         "author": inline_serializer(
@@ -201,6 +212,7 @@ _PROJECT_TASK_SUBTASK_SCHEMA = inline_serializer(
         "updated_at": serializers.DateTimeField(allow_null=True),
         "can_edit": serializers.BooleanField(),
         "can_delete": serializers.BooleanField(),
+        "can_toggle_completed": serializers.BooleanField(),
     },
 )
 

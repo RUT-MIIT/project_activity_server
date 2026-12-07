@@ -30,6 +30,7 @@ from workflow.task_access import (
     can_delete_project_task_subtask,
     can_edit_project_task_subtask,
     can_manage_project_task_subtasks,
+    can_toggle_project_task_subtask,
     can_view_project_task_subtasks,
 )
 from workflow.task_history import (
@@ -295,7 +296,7 @@ def test_subtasks_view_access_control_and_404_context(subtasks_case):
     assert can_view_project_task_subtasks(subtasks_case["teammate"], task) is False
 
 
-def test_subtasks_write_permissions_regular_vs_required_and_excluded_users(subtasks_case):
+def test_subtasks_write_permissions_regular_vs_required_and_subtask_assignee(subtasks_case):
     entry = subtasks_case["entry"]
     regular_task = subtasks_case["regular_task"]
     required_task = subtasks_case["required_task"]
@@ -303,8 +304,8 @@ def test_subtasks_write_permissions_regular_vs_required_and_excluded_users(subta
     regular_url = _subtasks_url(entry.pk, regular_task.pk)
     required_url = _subtasks_url(entry.pk, required_task.pk)
 
-    # Обычная задача: автор, исполнитель, капитан, admin, cpds могут создавать/редактировать/удалять
-    for role_key in ("author", "assignee", "captain", "admin", "cpds"):
+    # Обычная задача: капитан, наставник, admin, cpds и исполнитель основной задачи (assignee) могут создавать/редактировать/удалять
+    for role_key in ("captain", "mentor", "admin", "cpds", "assignee"):
         user = subtasks_case[role_key]
         assert can_manage_project_task_subtasks(user, regular_task) is True
         assert can_create_project_task_subtask(user, regular_task) is True
@@ -329,15 +330,19 @@ def test_subtasks_write_permissions_regular_vs_required_and_excluded_users(subta
         )
         assert del_resp.status_code == 204, role_key
 
-    # Обычная задача: другой участник, наставник, валидатор и посторонний — 403
-    seed = _client_for(subtasks_case["author"]).post(
-        regular_url, data={"text": "Базовая"}, format="json"
+    # Обычная задача: автор основной задачи (не исполнитель), другой участник, валидатор и посторонний — 403
+    seed = _client_for(subtasks_case["captain"]).post(
+        regular_url,
+        data={"text": "Базовая", "assignee_ids": [subtasks_case["teammate"].pk]},
+        format="json",
     ).data
     seed_detail = _subtask_detail_url(entry.pk, regular_task.pk, seed["id"])
+    seed_obj = ProjectTaskSubtask.objects.get(pk=seed["id"])
 
-    for denied_key in ("teammate", "mentor", "validator", "outsider"):
+    for denied_key in ("author", "validator", "outsider"):
         user = subtasks_case[denied_key]
         assert can_manage_project_task_subtasks(user, regular_task) is False
+        assert can_toggle_project_task_subtask(user, seed_obj) is False
         assert (
             _client_for(user)
             .post(regular_url, data={"text": "Нельзя"}, format="json")
@@ -352,35 +357,87 @@ def test_subtasks_write_permissions_regular_vs_required_and_excluded_users(subta
         )
         assert _client_for(user).delete(seed_detail).status_code == 403
 
-    # Проверяем флаги can_edit/can_delete в GET для разных ролей
-    mentor_list = _client_for(subtasks_case["mentor"]).get(regular_url).data
-    assert mentor_list[0]["can_edit"] is False
-    assert mentor_list[0]["can_delete"] is False
-    assignee_list = _client_for(subtasks_case["assignee"]).get(regular_url).data
-    assert assignee_list[0]["can_edit"] is True
-    assert assignee_list[0]["can_delete"] is True
+    # Исполнитель только подзадачи (teammate) может переключать isCompleted, но не может менять другие поля, создавать или удалять
+    assert can_manage_project_task_subtasks(subtasks_case["teammate"], regular_task) is False
+    assert can_toggle_project_task_subtask(subtasks_case["teammate"], seed_obj) is True
+    assert (
+        _client_for(subtasks_case["teammate"])
+        .post(regular_url, data={"text": "Нельзя"}, format="json")
+        .status_code
+        == 403
+    )
+    assert (
+        _client_for(subtasks_case["teammate"])
+        .patch(seed_detail, data={"text": "Переименование"}, format="json")
+        .status_code
+        == 403
+    )
+    assert (
+        _client_for(subtasks_case["teammate"])
+        .patch(
+            seed_detail,
+            data={"isCompleted": True, "text": "И текст"},
+            format="json",
+        )
+        .status_code
+        == 403
+    )
+    assert _client_for(subtasks_case["teammate"]).delete(seed_detail).status_code == 403
+    toggle_ok = _client_for(subtasks_case["teammate"]).patch(
+        seed_detail, data={"isCompleted": True}, format="json"
+    )
+    assert toggle_ok.status_code == 200
+    assert toggle_ok.data["isCompleted"] is True
+    assert toggle_ok.data["can_edit"] is False
+    assert toggle_ok.data["can_delete"] is False
+    assert toggle_ok.data["can_toggle_completed"] is True
 
-    # Обязательная задача: рядовой участник команды (teammate) может управлять подзадачами
-    req_create = _client_for(subtasks_case["teammate"]).post(
+    # Проверяем флаги can_edit/can_delete/can_toggle_completed в GET для разных ролей
+    validator_list = _client_for(subtasks_case["validator"]).get(regular_url).data
+    assert validator_list[0]["can_edit"] is False
+    assert validator_list[0]["can_delete"] is False
+    assert validator_list[0]["can_toggle_completed"] is False
+
+    teammate_list = _client_for(subtasks_case["teammate"]).get(regular_url).data
+    assert teammate_list[0]["can_edit"] is False
+    assert teammate_list[0]["can_delete"] is False
+    assert teammate_list[0]["can_toggle_completed"] is True
+
+    mentor_list = _client_for(subtasks_case["mentor"]).get(regular_url).data
+    assert mentor_list[0]["can_edit"] is True
+    assert mentor_list[0]["can_delete"] is True
+    assert mentor_list[0]["can_toggle_completed"] is True
+
+    # Обязательная задача: рядовой участник без назначения (teammate) получает 403, капитан и наставник могут управлять
+    assert (
+        _client_for(subtasks_case["teammate"])
+        .post(required_url, data={"text": "Нельзя"}, format="json")
+        .status_code
+        == 403
+    )
+    req_create = _client_for(subtasks_case["captain"]).post(
         required_url, data={"text": "Подзадача обязательной"}, format="json"
     )
     assert req_create.status_code == 201
     req_detail = _subtask_detail_url(entry.pk, required_task.pk, req_create.data["id"])
     assert (
-        _client_for(subtasks_case["teammate"])
+        _client_for(subtasks_case["mentor"])
         .patch(req_detail, data={"isCompleted": True}, format="json")
         .status_code
         == 200
     )
-    assert _client_for(subtasks_case["mentor"]).patch(req_detail, data={"isCompleted": False}, format="json").status_code == 403
+    assert _client_for(subtasks_case["teammate"]).patch(req_detail, data={"isCompleted": False}, format="json").status_code == 403
     assert _client_for(subtasks_case["validator"]).delete(req_detail).status_code == 403
-    assert _client_for(subtasks_case["teammate"]).delete(req_detail).status_code == 204
+    assert _client_for(subtasks_case["mentor"]).delete(req_detail).status_code == 204
 
-    # Исключённый из команды автор и исполнитель обычной задачи теряют права на управление
-    entry.members.filter(user__in=[subtasks_case["author"], subtasks_case["assignee"]]).delete()
-    assert _client_for(subtasks_case["author"]).post(regular_url, data={"text": "После исключения"}, format="json").status_code == 403
-    assert _client_for(subtasks_case["assignee"]).patch(seed_detail, data={"isCompleted": True}, format="json").status_code == 403
-    assert _client_for(subtasks_case["author"]).delete(seed_detail).status_code == 403
+    # Исключённый из команды исполнитель основной задачи и исполнитель подзадачи теряют права
+    entry.members.filter(
+        user__in=[subtasks_case["assignee"], subtasks_case["teammate"]]
+    ).delete()
+    assert _client_for(subtasks_case["assignee"]).post(regular_url, data={"text": "После исключения"}, format="json").status_code == 403
+    assert _client_for(subtasks_case["assignee"]).patch(seed_detail, data={"isCompleted": False}, format="json").status_code == 403
+    assert _client_for(subtasks_case["assignee"]).delete(seed_detail).status_code == 403
+    assert _client_for(subtasks_case["teammate"]).patch(seed_detail, data={"isCompleted": False}, format="json").status_code == 403
 
     # Неавторизованные запросы и чужая команда -> 401/404
     assert _client_for(None).post(regular_url, data={"text": "x"}, format="json").status_code == 401
@@ -408,7 +465,7 @@ def test_subtask_creation_defaults_validation_and_author_snapshot(subtasks_case)
     entry = subtasks_case["entry"]
     task = subtasks_case["regular_task"]
     url = _subtasks_url(entry.pk, task.pk)
-    client = _client_for(subtasks_case["author"])
+    client = _client_for(subtasks_case["assignee"])
 
     # Только текст (с пробелами по краям и попыткой передать isCompleted=True)
     resp1 = client.post(
@@ -420,18 +477,21 @@ def test_subtask_creation_defaults_validation_and_author_snapshot(subtasks_case)
     assert resp1.data["task_id"] == task.pk
     assert resp1.data["text"] == "Подготовить схему БД"
     assert resp1.data["isCompleted"] is False
+    assert resp1.data["completed_by"] is None
+    assert resp1.data["completed_at"] is None
     assert resp1.data["assignee_ids"] == []
     assert resp1.data["activity_area_ids"] == []
     assert resp1.data["author"] == {
-        "id": subtasks_case["author"].pk,
-        "first_name": "Борис",
-        "last_name": "Иванов",
-        "full_name": "Иванов Борис",
+        "id": subtasks_case["assignee"].pk,
+        "first_name": "Виктор",
+        "last_name": "Кузнецов",
+        "full_name": "Кузнецов Виктор",
     }
     assert resp1.data["created_at"]
     assert resp1.data["updated_at"] is None
     assert resp1.data["can_edit"] is True
     assert resp1.data["can_delete"] is True
+    assert resp1.data["can_toggle_completed"] is True
 
     # Полный набор: капитан + участник в assignee_ids и несколько сфер деятельности
     resp2 = client.post(
@@ -522,7 +582,7 @@ def test_subtasks_list_ordering_and_no_n_plus_one(subtasks_case):
 def test_subtask_partial_update_checkbox_idempotency_and_excluded_assignee(subtasks_case):
     entry = subtasks_case["entry"]
     task = subtasks_case["regular_task"]
-    client = _client_for(subtasks_case["author"])
+    client = _client_for(subtasks_case["captain"])
 
     created = client.post(
         _subtasks_url(entry.pk, task.pk),
@@ -535,15 +595,23 @@ def test_subtask_partial_update_checkbox_idempotency_and_excluded_assignee(subta
     ).data
     detail_url = _subtask_detail_url(entry.pk, task.pk, created["id"])
 
-    # 1. Только чекбокс False -> True
+    # 1. Только чекбокс False -> True (заполняет completed_by и completed_at)
     r1 = client.patch(detail_url, data={"isCompleted": True}, format="json")
     assert r1.status_code == 200
     assert r1.data["isCompleted"] is True
+    assert r1.data["completed_by"] == {
+        "id": subtasks_case["captain"].pk,
+        "first_name": "Анна",
+        "last_name": "Смирнова",
+        "full_name": "Смирнова Анна",
+    }
+    assert r1.data["completed_at"] is not None
     assert r1.data["text"] == "Черновик"
     assert r1.data["updated_at"] is not None
     first_updated_at = r1.data["updated_at"]
+    first_completed_at = r1.data["completed_at"]
 
-    # 2. Идемпотентные PATCH ({}, те же значения, другой порядок списков) -> без обновления updated_at и истории
+    # 2. Идемпотентные PATCH ({}, те же значения, другой порядок списков) -> без обновления updated_at/completed_at и истории
     events_count = ProjectTaskEvent.objects.filter(task=task).count()
     for idem_payload in (
         {},
@@ -557,12 +625,15 @@ def test_subtask_partial_update_checkbox_idempotency_and_excluded_assignee(subta
         idem_resp = client.patch(detail_url, data=idem_payload, format="json")
         assert idem_resp.status_code == 200, idem_payload
         assert idem_resp.data["updated_at"] == first_updated_at
+        assert idem_resp.data["completed_at"] == first_completed_at
     assert ProjectTaskEvent.objects.filter(task=task).count() == events_count
 
-    # 3. Раздельные обновления text, assignee_ids, activity_area_ids и обратный чекбокс True -> False
+    # 3. Раздельные обновления text, assignee_ids (сохраняют completed_by/completed_at) и обратный чекбокс True -> False (обнуляет)
     r2 = client.patch(detail_url, data={"text": "  Финальный текст  "}, format="json")
     assert r2.status_code == 200
     assert r2.data["text"] == "Финальный текст"
+    assert r2.data["completed_by"]["id"] == subtasks_case["captain"].pk
+    assert r2.data["completed_at"] == first_completed_at
 
     r3 = client.patch(
         detail_url,
@@ -591,6 +662,8 @@ def test_subtask_partial_update_checkbox_idempotency_and_excluded_assignee(subta
     assert r4.status_code == 200
     assert r4.data["activity_area_ids"] == [subtasks_case["area2"].pk]
     assert r4.data["isCompleted"] is False
+    assert r4.data["completed_by"] is None
+    assert r4.data["completed_at"] is None
 
     # 4. Исключённый ранее исполнитель не мешает обновлению других полей без передачи assignee_ids
     entry.members.filter(user=subtasks_case["assignee"]).delete()
@@ -632,7 +705,7 @@ def test_subtask_partial_update_checkbox_idempotency_and_excluded_assignee(subta
 def test_subtask_delete_history_atomicity_and_board_sync(subtasks_case):
     entry = subtasks_case["entry"]
     task = subtasks_case["regular_task"]
-    client = _client_for(subtasks_case["author"])
+    client = _client_for(subtasks_case["captain"])
     list_url = _subtasks_url(entry.pk, task.pk)
 
     # Создаём две подзадачи
@@ -664,16 +737,16 @@ def test_subtask_delete_history_atomicity_and_board_sync(subtasks_case):
     subtasks_case["assignee"].first_name = "Виктор-Обновлённый"
     subtasks_case["assignee"].save(update_fields=["first_name"])
 
-    # Редактируем первую подзадачу (отмечаем выполненной)
+    # Редактируем первую подзадачу (отмечаем выполненной от имени исполнителя)
     detail1 = _subtask_detail_url(entry.pk, task.pk, sub1["id"])
-    assert (
-        client.patch(
-            detail1,
-            data={"text": "Первая обновлённая", "isCompleted": True},
-            format="json",
-        ).status_code
-        == 200
+    patch1 = _client_for(subtasks_case["assignee"]).patch(
+        detail1,
+        data={"text": "Первая обновлённая", "isCompleted": True},
+        format="json",
     )
+    assert patch1.status_code == 200
+    assert patch1.data["completed_by"]["id"] == subtasks_case["assignee"].pk
+    assert patch1.data["completed_at"] is not None
 
     # Проверяем счётчики на доске после выполнения одной из двух
     board2 = next(
@@ -716,6 +789,8 @@ def test_subtask_delete_history_atomicity_and_board_sync(subtasks_case):
                 "id": sub1["id"],
                 "text": "Первая подзадача",
                 "isCompleted": False,
+                "completed_by": None,
+                "completed_at": None,
                 "assignees": [{"id": subtasks_case["assignee"].pk, "name": "Кузнецов Виктор"}],
                 "activity_areas": [{"id": subtasks_case["area1"].pk, "name": "Аналитика"}],
             },
@@ -725,8 +800,15 @@ def test_subtask_delete_history_atomicity_and_board_sync(subtasks_case):
     updated_sub1_event = history[1]
     assert updated_sub1_event["changes"]["subtask"]["before"]["text"] == "Первая подзадача"
     assert updated_sub1_event["changes"]["subtask"]["before"]["isCompleted"] is False
+    assert updated_sub1_event["changes"]["subtask"]["before"]["completed_by"] is None
+    assert updated_sub1_event["changes"]["subtask"]["before"]["completed_at"] is None
     assert updated_sub1_event["changes"]["subtask"]["after"]["text"] == "Первая обновлённая"
     assert updated_sub1_event["changes"]["subtask"]["after"]["isCompleted"] is True
+    assert updated_sub1_event["changes"]["subtask"]["after"]["completed_by"] == {
+        "id": subtasks_case["assignee"].pk,
+        "name": "Кузнецов Виктор-Обновлённый",
+    }
+    assert updated_sub1_event["changes"]["subtask"]["after"]["completed_at"] == patch1.data["completed_at"]
     assert updated_sub1_event["changes"]["subtask"]["after"]["assignees"] == [
         {"id": subtasks_case["assignee"].pk, "name": "Кузнецов Виктор-Обновлённый"}
     ]
@@ -800,6 +882,8 @@ def test_subtasks_openapi_schema():
         "task_id",
         "text",
         "isCompleted",
+        "completed_by",
+        "completed_at",
         "assignee_ids",
         "activity_area_ids",
         "author",
@@ -807,6 +891,7 @@ def test_subtasks_openapi_schema():
         "updated_at",
         "can_edit",
         "can_delete",
+        "can_toggle_completed",
     }
 
     board_props = components["ProjectBoardTask"]["properties"]

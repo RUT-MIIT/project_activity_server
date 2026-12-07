@@ -17,8 +17,8 @@ from workflow.domain.exceptions import (
 from workflow.domain.task_access import (
     can_create_project_task_subtask,
     can_delete_project_task_subtask,
-    can_edit_project_task_subtask,
     can_manage_project_task_subtasks,
+    can_toggle_project_task_subtask,
     can_view_project_task_subtasks,
 )
 from workflow.domain.task_history import (
@@ -113,16 +113,21 @@ class ProjectTaskSubtaskService:
         areas_map = self.subtask_repo.get_subtask_activity_area_ids_map(subtask_ids)
         can_manage = can_manage_project_task_subtasks(actor, task)
 
-        return [
-            ProjectTaskSubtaskDTO(
-                subtask,
-                actor=actor,
-                can_manage=can_manage,
-                assignee_ids=assignees_map.get(subtask.pk, []),
-                activity_area_ids=areas_map.get(subtask.pk, []),
+        result: list[ProjectTaskSubtaskDTO] = []
+        for subtask in subtasks:
+            subtask_assignees = assignees_map.get(subtask.pk, [])
+            can_toggle = can_manage or (actor.pk in subtask_assignees)
+            result.append(
+                ProjectTaskSubtaskDTO(
+                    subtask,
+                    actor=actor,
+                    can_manage=can_manage,
+                    can_toggle=can_toggle,
+                    assignee_ids=subtask_assignees,
+                    activity_area_ids=areas_map.get(subtask.pk, []),
+                )
             )
-            for subtask in subtasks
-        ]
+        return result
 
     @transaction.atomic
     def create_subtask(
@@ -155,7 +160,9 @@ class ProjectTaskSubtaskService:
             activity_area_ids=data.activity_area_ids,
         )
         record_task_subtask_creation(subtask, actor=actor, task_repo=self.task_repo)
-        return ProjectTaskSubtaskDTO(subtask, actor=actor, can_manage=True)
+        return ProjectTaskSubtaskDTO(
+            subtask, actor=actor, can_manage=True, can_toggle=True
+        )
 
     @transaction.atomic
     def update_subtask(
@@ -174,13 +181,22 @@ class ProjectTaskSubtaskService:
         )
         if subtask is None:
             raise WorkflowNotFoundError("Подзадача не найдена.")
-        if not can_edit_project_task_subtask(actor, subtask.task):
+
+        can_manage = can_manage_project_task_subtasks(actor, subtask.task)
+        can_toggle = can_manage or can_toggle_project_task_subtask(actor, subtask)
+        if not can_toggle:
+            raise WorkflowPermissionError(
+                "Нет доступа к редактированию этой подзадачи."
+            )
+        if (data.provided_fields - {"is_completed"}) and not can_manage:
             raise WorkflowPermissionError(
                 "Нет доступа к редактированию этой подзадачи."
             )
 
         if not data.provided_fields:
-            return ProjectTaskSubtaskDTO(subtask, actor=actor, can_manage=True)
+            return ProjectTaskSubtaskDTO(
+                subtask, actor=actor, can_manage=can_manage, can_toggle=can_toggle
+            )
 
         normalized_text: str | None = None
         if "text" in data.provided_fields:
@@ -200,10 +216,17 @@ class ProjectTaskSubtaskService:
         if normalized_text is not None and normalized_text != subtask.text:
             scalar_fields["text"] = normalized_text
 
+        now = timezone.now()
         if "is_completed" in data.provided_fields:
             assert data.is_completed is not None
             if data.is_completed != subtask.is_completed:
                 scalar_fields["is_completed"] = data.is_completed
+                if data.is_completed:
+                    scalar_fields["completed_by"] = actor
+                    scalar_fields["completed_at"] = now
+                else:
+                    scalar_fields["completed_by"] = None
+                    scalar_fields["completed_at"] = None
 
         assignees_changed = (
             "assignee_ids" in data.provided_fields
@@ -217,10 +240,12 @@ class ProjectTaskSubtaskService:
         )
 
         if not scalar_fields and not assignees_changed and not areas_changed:
-            return ProjectTaskSubtaskDTO(subtask, actor=actor, can_manage=True)
+            return ProjectTaskSubtaskDTO(
+                subtask, actor=actor, can_manage=can_manage, can_toggle=can_toggle
+            )
 
         before = build_subtask_snapshot(subtask)
-        scalar_fields["updated_at"] = timezone.now()
+        scalar_fields["updated_at"] = now
         self.subtask_repo.update_subtask(
             subtask,
             scalar_fields=scalar_fields,
@@ -236,7 +261,9 @@ class ProjectTaskSubtaskService:
             actor=actor,
             task_repo=self.task_repo,
         )
-        return ProjectTaskSubtaskDTO(subtask, actor=actor, can_manage=True)
+        return ProjectTaskSubtaskDTO(
+            subtask, actor=actor, can_manage=can_manage, can_toggle=can_toggle
+        )
 
     @transaction.atomic
     def delete_subtask(

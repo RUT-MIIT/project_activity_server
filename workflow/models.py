@@ -181,6 +181,14 @@ class ProjectTaskSubtask(models.Model):
     )
     text = models.CharField(max_length=500)
     is_completed = models.BooleanField(default=False)
+    completed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
     assignees = models.ManyToManyField(
         settings.AUTH_USER_MODEL, related_name="+", blank=True
     )

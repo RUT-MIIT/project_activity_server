@@ -5,37 +5,59 @@ from __future__ import annotations
 from accounts.models import User
 from teams.domain.institute_access import get_role_code, get_user_institute_codes
 from teams.models import TeamSemester
-from workflow.models import ProjectTask, ProjectTaskComment
+from workflow.constants import DONE_STATUS_ID
+from workflow.models import ProjectTask, ProjectTaskComment, ProjectTaskSubtask
+
+
+def _is_team_mentor(user: User, team_semester: TeamSemester) -> bool:
+    return get_role_code(user) == "mentor" and (
+        team_semester.mentor_id == user.pk
+        or team_semester.mentors.filter(pk=user.pk).exists()
+    )
+
+
+def _is_team_staff_or_mentor(user: User, team_semester: TeamSemester) -> bool:
+    return get_role_code(user) in {"admin", "cpds"} or _is_team_mentor(
+        user, team_semester
+    )
+
+
+def _is_task_manager(user: User, team_semester: TeamSemester) -> bool:
+    return team_semester.captain_id == user.pk or _is_team_staff_or_mentor(
+        user, team_semester
+    )
 
 
 def can_create_project_task(user: User, team_semester: TeamSemester) -> bool:
-    return _has_team_task_access(user, team_semester)
+    """Проверяет право создания карточки задачи (капитан, наставник, admin, ЦПДС)."""
+    return _is_task_manager(user, team_semester)
 
 
 def can_view_project_task(user: User, team_semester: TeamSemester) -> bool:
     return _has_team_task_access(user, team_semester)
 
 
-def _is_task_author_or_assignee(user: User, task: ProjectTask) -> bool:
-    return task.created_by_id == user.pk or task.assignees.filter(pk=user.pk).exists()
-
-
 def can_move_project_task(user: User, task: ProjectTask) -> bool:
-    if not can_view_project_task(user, task.team_semester):
-        return False
-    return _is_task_author_or_assignee(user, task)
+    """Проверяет право перемещения карточки между этапами."""
+    return _is_task_manager(user, task.team_semester)
 
 
 def can_edit_project_task(user: User, task: ProjectTask) -> bool:
-    """Проверяет право редактирования карточки с учётом роли и признака обязательности."""
-    if not can_view_project_task(user, task.team_semester):
+    """Проверяет право редактирования карточки задачи."""
+    return _is_task_manager(user, task.team_semester)
+
+
+def can_change_project_task_status(
+    user: User, task: ProjectTask, new_status_id: int
+) -> bool:
+    """Проверяет право на переход в статус new_status_id (приёмка и снятие Выполнено — только наставник/admin/ЦПДС)."""
+    if not can_edit_project_task(user, task):
         return False
-    role = get_role_code(user)
-    if role in {"admin", "cpds"} or task.team_semester.captain_id == user.pk:
+    if new_status_id == task.status_id:
         return True
-    if task.is_required and task.team_semester.members.filter(user_id=user.pk).exists():
+    if _is_team_staff_or_mentor(user, task.team_semester):
         return True
-    return _is_task_author_or_assignee(user, task)
+    return task.status_id != DONE_STATUS_ID and new_status_id != DONE_STATUS_ID
 
 
 def can_view_project_task_comments(user: User, task: ProjectTask) -> bool:
@@ -81,7 +103,22 @@ def can_view_project_task_subtasks(user: User, task: ProjectTask) -> bool:
 
 def can_manage_project_task_subtasks(user: User, task: ProjectTask) -> bool:
     """Проверяет право создания, редактирования и удаления подзадач карточки."""
-    return can_edit_project_task(user, task)
+    if not can_view_project_task(user, task.team_semester):
+        return False
+    if _is_task_manager(user, task.team_semester):
+        return True
+    return task.assignees.filter(pk=user.pk).exists()
+
+
+def can_toggle_project_task_subtask(
+    user: User, subtask: ProjectTaskSubtask
+) -> bool:
+    """Проверяет право переключения статуса выполнения подзадачи."""
+    if not can_view_project_task(user, subtask.task.team_semester):
+        return False
+    if can_manage_project_task_subtasks(user, subtask.task):
+        return True
+    return subtask.assignees.filter(pk=user.pk).exists()
 
 
 def can_create_project_task_subtask(user: User, task: ProjectTask) -> bool:

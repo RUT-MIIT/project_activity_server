@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from django.db import transaction
+from django.utils import timezone
 
 from workflow.models import (
     ProjectTask,
@@ -149,6 +150,16 @@ def build_subtask_snapshot(subtask: ProjectTaskSubtask) -> dict[str, Any]:
         "id": subtask.pk,
         "text": subtask.text,
         "isCompleted": subtask.is_completed,
+        "completed_by": (
+            _person(subtask.completed_by)
+            if subtask.completed_by_id is not None and subtask.completed_by is not None
+            else None
+        ),
+        "completed_at": (
+            timezone.localtime(subtask.completed_at).isoformat()
+            if subtask.completed_at is not None
+            else None
+        ),
         "assignees": [_person(user) for user in subtask.assignees.order_by("pk")],
         "activity_areas": [
             _named_value(area, area.title)

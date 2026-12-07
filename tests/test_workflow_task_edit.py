@@ -140,34 +140,40 @@ def test_can_edit_project_task_permissions(edit_case):
     task = edit_case["task"]
     required_task = edit_case["required_task"]
 
-    assert can_edit_project_task(edit_case["author"], task) is True
-    assert can_edit_project_task(edit_case["assignee"], task) is True
     assert can_edit_project_task(edit_case["captain"], task) is True
+    assert can_edit_project_task(edit_case["mentor"], task) is True
     assert can_edit_project_task(edit_case["admin"], task) is True
     assert can_edit_project_task(edit_case["cpds"], task) is True
+    assert can_edit_project_task(edit_case["author"], task) is False
+    assert can_edit_project_task(edit_case["assignee"], task) is False
     assert can_edit_project_task(edit_case["teammate"], task) is False
-    assert can_edit_project_task(edit_case["mentor"], task) is False
     assert can_edit_project_task(edit_case["validator"], task) is False
     assert can_edit_project_task(edit_case["outsider"], task) is False
 
-    # Наставник и валидатор могут редактировать обычную карточку, если они её авторы или исполнители
-    task.assignees.add(edit_case["mentor"], edit_case["validator"])
-    assert can_edit_project_task(edit_case["mentor"], task) is True
-    assert can_edit_project_task(edit_case["validator"], task) is True
+    # Валидатор института не получает прав даже при добавлении в исполнители
+    task.assignees.add(edit_case["validator"])
+    assert can_edit_project_task(edit_case["validator"], task) is False
 
-    # Для обязательной карточки права есть у всех участников команды (включая капитана), admin и ЦПДС
-    assert can_edit_project_task(edit_case["teammate"], required_task) is True
+    # Для обязательной карточки права есть у капитана, закреплённого наставника, admin и ЦПДС
     assert can_edit_project_task(edit_case["captain"], required_task) is True
+    assert can_edit_project_task(edit_case["mentor"], required_task) is True
     assert can_edit_project_task(edit_case["admin"], required_task) is True
     assert can_edit_project_task(edit_case["cpds"], required_task) is True
-    assert can_edit_project_task(edit_case["mentor"], required_task) is False
+    assert can_edit_project_task(edit_case["teammate"], required_task) is False
+    assert can_edit_project_task(edit_case["author"], required_task) is False
     assert can_edit_project_task(edit_case["validator"], required_task) is False
     assert can_edit_project_task(edit_case["outsider"], required_task) is False
 
-    # Исключённый из команды автор/участник теряет доступ к обеим карточкам
-    entry.members.filter(user=edit_case["author"]).delete()
-    assert can_edit_project_task(edit_case["author"], task) is False
-    assert can_edit_project_task(edit_case["author"], required_task) is False
+    # Незакреплённый наставник не имеет доступа
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+    other_mentor = User.objects.create(email="edit-other-mentor@example.com", role=mentor_role)
+    assert can_edit_project_task(other_mentor, task) is False
+
+    # Смена капитана лишает прежнего капитана прав
+    entry.captain = edit_case["teammate"]
+    entry.save(update_fields=["captain"])
+    assert can_edit_project_task(edit_case["captain"], task) is False
+    assert can_edit_project_task(edit_case["captain"], required_task) is False
 
 
 def test_api_updates_all_regular_card_fields_and_records_history(edit_case):
@@ -227,7 +233,7 @@ def test_api_updates_all_regular_card_fields_and_records_history(edit_case):
             "after": "Новое подробное описание",
         },
         "status": {
-            "before": {"id": 1, "name": "Запланировано"},
+            "before": {"id": 1, "name": "Запланирована"},
             "after": {"id": 2, "name": "В работе"},
         },
         "assignees": {
@@ -249,25 +255,28 @@ def test_api_updates_all_regular_card_fields_and_records_history(edit_case):
     }
 
 
-def test_api_partial_update_clear_start_date_and_idempotency(edit_case):
+def test_api_partial_update_clear_dates_and_idempotency(edit_case):
     entry = edit_case["entry"]
     task = edit_case["task"]
-    author = edit_case["author"]
+    captain = edit_case["captain"]
     assignee = edit_case["assignee"]
 
     client = APIClient()
-    client.force_authenticate(author)
+    client.force_authenticate(captain)
     url = reverse("workflow:task-update", args=[entry.pk, task.pk])
 
-    response = client.patch(url, {"start_date": None, "title": "Только имя"}, format="json")
+    response = client.patch(
+        url, {"start_date": None, "due_date": None, "title": "Только имя"}, format="json"
+    )
     assert response.status_code == 200
     assert response.data["start_date"] is None
+    assert response.data["due_date"] is None
     assert response.data["title"] == "Только имя"
     assert response.data["description"] == "Исходное описание"
     assert response.data["assignee_ids"] == [assignee.pk]
 
     event = task.events.get()
-    assert set(event.changes.keys()) == {"title", "start_date"}
+    assert set(event.changes.keys()) == {"title", "start_date", "due_date"}
 
     # Повторное сохранение тех же значений и перестановка списков не создают новое событие
     response_same = client.patch(
@@ -275,6 +284,7 @@ def test_api_partial_update_clear_start_date_and_idempotency(edit_case):
         {
             "title": "Только имя",
             "start_date": None,
+            "due_date": None,
             "assignee_ids": [assignee.pk],
             "activity_area_ids": [1],
         },
@@ -288,23 +298,35 @@ def test_api_partial_update_clear_start_date_and_idempotency(edit_case):
     assert task.events.count() == 1
 
 
-def test_api_allows_admin_cpds_and_self_unassign_and_forbids_delete(edit_case):
+def test_api_status_transitions_by_role_and_forbids_delete(edit_case):
     entry = edit_case["entry"]
     task = edit_case["task"]
-    assignee = edit_case["assignee"]
-    teammate = edit_case["teammate"]
     url = reverse("workflow:task-update", args=[entry.pk, task.pk])
 
     client = APIClient()
-    for role_user in (edit_case["admin"], edit_case["cpds"]):
+
+    # Капитан переводит 1 -> 2 -> 3 и не может поставить 4 («Выполнено»)
+    client.force_authenticate(edit_case["captain"])
+    assert client.patch(url, {"status_id": 2}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 3}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 4}, format="json").status_code == 403
+    task.refresh_from_db()
+    assert task.status_id == 3
+
+    # Наставник переводит 3 -> 4 («Выполнено»)
+    client.force_authenticate(edit_case["mentor"])
+    assert client.patch(url, {"status_id": 4}, format="json").status_code == 200
+
+    # Капитан не может снять статус 4 («Выполнено»), но может редактировать другие поля
+    client.force_authenticate(edit_case["captain"])
+    assert client.patch(url, {"status_id": 2}, format="json").status_code == 403
+    assert client.patch(url, {"title": "Уточнение", "status_id": 4}, format="json").status_code == 200
+
+    # Наставник, admin и cpds могут возвращать задачу с 4 на доработку
+    for role_user in (edit_case["mentor"], edit_case["admin"], edit_case["cpds"]):
         client.force_authenticate(role_user)
         assert client.patch(url, {"status_id": 2}, format="json").status_code == 200
-
-    # Исполнитель может снять с себя назначение (оставив другого исполнителя), после чего теряет права
-    client.force_authenticate(assignee)
-    res = client.patch(url, {"assignee_ids": [teammate.pk]}, format="json")
-    assert res.status_code == 200
-    assert client.patch(url, {"title": "Уже нельзя"}, format="json").status_code == 403
+        assert client.patch(url, {"status_id": 4}, format="json").status_code == 200
 
     # Удаление карточки через API не предусмотрено
     client.force_authenticate(edit_case["admin"])
@@ -321,15 +343,16 @@ def test_api_rejects_unauthenticated_forbidden_and_not_found(edit_case):
     assert client.patch(url, {"title": "Новое"}, format="json").status_code == 401
 
     for forbidden in (
+        edit_case["author"],
+        edit_case["assignee"],
         edit_case["teammate"],
         edit_case["outsider"],
-        edit_case["mentor"],
         edit_case["validator"],
     ):
         client.force_authenticate(forbidden)
         assert client.patch(url, {"title": "Новое"}, format="json").status_code == 403
 
-    client.force_authenticate(edit_case["author"])
+    client.force_authenticate(edit_case["captain"])
     wrong_team_url = reverse("workflow:task-update", args=[entry.pk + 99, task.pk])
     assert client.patch(wrong_team_url, {"title": "Новое"}, format="json").status_code == 404
 
@@ -341,19 +364,19 @@ def test_api_rejects_unauthenticated_forbidden_and_not_found(edit_case):
 def test_api_forbids_non_planned_status_without_assignees(edit_case, status_id):
     entry = edit_case["entry"]
     task = edit_case["task"]
-    author = edit_case["author"]
+    mentor = edit_case["mentor"]
     url = reverse("workflow:task-update", args=[entry.pk, task.pk])
 
     client = APIClient()
-    client.force_authenticate(author)
+    client.force_authenticate(mentor)
 
-    # Сначала переводим в «Запланировано» без исполнителей
+    # Сначала переводим в «Запланирована» без исполнителей
     assert (
         client.patch(url, {"status_id": 1, "assignee_ids": []}, format="json").status_code
         == 200
     )
 
-    # Без исполнителей нельзя перевести в статус «В работе», «Выполнено» или «В архиве»
+    # Без исполнителей нельзя перевести в статус «В работе», «На проверке» или «Выполнено»
     response = client.patch(url, {"status_id": status_id}, format="json")
     assert response.status_code == 400
     assert "assignee_ids" in response.data
@@ -366,7 +389,7 @@ def test_api_forbids_non_planned_status_without_assignees(edit_case, status_id):
     )
     assert ok_response.status_code == 200
 
-    # Нельзя удалить всех исполнителей, оставив статус отличным от «Запланировано»
+    # Нельзя удалить всех исполнителей, оставив статус отличным от «Запланирована»
     clear_response = client.patch(url, {"assignee_ids": []}, format="json")
     assert clear_response.status_code == 400
     assert "assignee_ids" in clear_response.data
@@ -384,7 +407,6 @@ def test_api_forbids_non_planned_status_without_assignees(edit_case, status_id):
         ({"title": "x" * 256}, "title"),
         ({"description": None}, "description"),
         ({"description": "  "}, "description"),
-        ({"due_date": None}, "due_date"),
         ({"due_date": "2026-12-1"}, "due_date"),
         ({"due_date": "2026-02-30"}, "due_date"),
         ({"due_date": "2026-11-30"}, "due_date"),
@@ -402,7 +424,7 @@ def test_api_rejects_invalid_updates_without_saving(edit_case, changes, field):
     url = reverse("workflow:task-update", args=[entry.pk, task.pk])
 
     client = APIClient()
-    client.force_authenticate(edit_case["author"])
+    client.force_authenticate(edit_case["captain"])
 
     # Используем также постороннего пользователя как неверного исполнителя
     if changes == {"assignee_ids": [999999]}:
@@ -431,7 +453,7 @@ def test_api_handles_removed_assignee_when_assignee_ids_omitted_or_cleaned(edit_
     entry.members.filter(user=assignee).delete()
 
     client = APIClient()
-    client.force_authenticate(edit_case["author"])
+    client.force_authenticate(edit_case["captain"])
 
     # Редактирование других полей не падает из-за ранее назначенного и исключённого участника
     res_title = client.patch(url, {"title": "Новое имя"}, format="json")
@@ -459,11 +481,13 @@ def test_api_required_task_allows_only_assignees_and_status_updates(edit_case):
 
     client = APIClient()
 
-    # Проверка прав: посторонний или наставник вне карточки получает 403 до проверки isRequired
-    client.force_authenticate(edit_case["mentor"])
+    # Проверка прав: рядовой участник или валидатор получает 403 до проверки isRequired
+    client.force_authenticate(teammate)
+    assert client.patch(url, {"assignee_ids": [teammate.pk]}, format="json").status_code == 403
+    client.force_authenticate(edit_case["validator"])
     assert client.patch(url, {"title": "Взлом"}, format="json").status_code == 403
 
-    client.force_authenticate(teammate)
+    client.force_authenticate(edit_case["captain"])
 
     # Попытка изменить без исполнителей статус на «В работе» запрещена
     assert client.patch(url, {"status_id": 2}, format="json").status_code == 400
@@ -530,7 +554,7 @@ def test_api_update_rolls_back_on_history_failure(edit_case):
     url = reverse("workflow:task-update", args=[entry.pk, task.pk])
 
     client = APIClient()
-    client.force_authenticate(edit_case["author"])
+    client.force_authenticate(edit_case["captain"])
 
     with (
         patch("workflow.task_history.ProjectTaskEvent.objects.create", side_effect=RuntimeError),

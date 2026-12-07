@@ -60,15 +60,16 @@ def test_unassigned_roles(participation, role_code, allowed):
 
 
 def test_task_access_within_team_scope(participation):
-    assert can_create_project_task(participation.captain, participation)
+    assert can_create_project_task(participation.captain, participation) is True
     member = User.objects.create(email="member@example.com")
     participation.members.create(user=member)
-    assert can_create_project_task(member, participation)
+    assert can_create_project_task(member, participation) is False
 
     mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
     mentor = User.objects.create(email="mentor@example.com", role=mentor_role)
+    assert can_create_project_task(mentor, participation) is False
     participation.mentors.add(mentor)
-    assert can_create_project_task(mentor, participation)
+    assert can_create_project_task(mentor, participation) is True
 
     department = Department.objects.create(name="Institute", short_name="Institute")
     institute = Institute.objects.create(code="task", name="Task Institute", position=1, department=department)
@@ -79,7 +80,7 @@ def test_task_access_within_team_scope(participation):
     participation.team.save(update_fields=["home_study_group"])
     role, _ = Role.objects.get_or_create(code="institute_validator", defaults={"name": "Validator"})
     validator = User.objects.create(email="validator@example.com", role=role, department=department)
-    assert can_create_project_task(validator, participation)
+    assert can_create_project_task(validator, participation) is False
 
 
 @pytest.fixture
@@ -100,7 +101,7 @@ def api_case(participation):
     }
 
 
-@pytest.mark.parametrize("status_id", [1, 2, 3, 4])
+@pytest.mark.parametrize("status_id", [1, 2])
 def test_api_creates_task(api_case, participation, status_id):
     client, url, payload = api_case
     payload["status_id"] = status_id
@@ -117,26 +118,54 @@ def test_api_creates_task(api_case, participation, status_id):
     }
 
 
+def test_api_creates_task_without_dates_and_allows_mentor(api_case, participation):
+    client, url, payload = api_case
+    payload_no_dates = {k: v for k, v in payload.items() if k != "due_date"}
+
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+    mentor = User.objects.create(email="create-mentor@example.com", role=mentor_role)
+    participation.mentors.add(mentor)
+    client.force_authenticate(mentor)
+
+    resp_omitted = client.post(url, payload_no_dates, format="json")
+    assert resp_omitted.status_code == 201, resp_omitted.data
+    assert resp_omitted.data["start_date"] is None
+    assert resp_omitted.data["due_date"] is None
+
+    resp_null = client.post(url, {**payload_no_dates, "due_date": None}, format="json")
+    assert resp_null.status_code == 201, resp_null.data
+    assert resp_null.data["due_date"] is None
+
+    # Рядовой участник не может создавать карточки
+    member = User.objects.create(email="create-member@example.com")
+    participation.members.create(user=member)
+    client.force_authenticate(member)
+    assert client.post(url, payload_no_dates, format="json").status_code == 403
+
+
 @pytest.mark.parametrize(
     "changes,field",
     [
         ({"title": " "}, "title"),
         ({"description": None}, "description"),
         ({"description": " "}, "description"),
-        ({"due_date": None}, "due_date"),
         ({"due_date": "2025-1-01"}, "due_date"),
         ({"due_date": "2025-02-30"}, "due_date"),
         ({"start_date": "2025-01-02"}, "due_date"),
         ({"stage_id": 999999}, "stage_id"),
         ({"activity_area_ids": []}, "activity_area_ids"),
         ({"activity_area_ids": [999999]}, "activity_area_ids"),
+        ({"status_id": 3}, "status_id"),
+        ({"status_id": 4}, "status_id"),
         ({"status_id": 5}, "status_id"),
         ({"status_id": 2}, "assignee_ids"),
         ({"assignee_ids": [999999]}, "assignee_ids"),
     ],
 )
-def test_api_rejects_invalid_card_without_saving(api_case, changes, field):
+def test_api_rejects_invalid_card_without_saving(api_case, participation, changes, field):
     client, url, payload = api_case
+    if changes.get("status_id") in (3, 4):
+        changes = {**changes, "assignee_ids": [participation.captain_id]}
     response = client.post(url, {**payload, **changes}, format="json")
     assert response.status_code == 400
     assert field in response.data
@@ -162,7 +191,7 @@ def test_task_creation_openapi():
     request_ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
     request = components[request_ref.rsplit("/", 1)[-1]]
     assert set(request["required"]) == {
-        "title", "description", "stage_id", "status_id", "activity_area_ids", "due_date",
+        "title", "description", "stage_id", "status_id", "activity_area_ids",
     }
     assert request["properties"]["due_date"]["format"] == "date"
     assert request["properties"]["start_date"]["format"] == "date"

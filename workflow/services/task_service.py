@@ -8,7 +8,7 @@ from typing import Any
 from django.db import transaction
 
 from teams.models import TeamSemester
-from workflow.constants import PLANNED_STATUS_ID
+from workflow.constants import CREATE_ALLOWED_STATUS_IDS, PLANNED_STATUS_ID
 from workflow.domain.exceptions import (
     WorkflowNotFoundError,
     WorkflowPermissionError,
@@ -16,6 +16,7 @@ from workflow.domain.exceptions import (
 )
 from workflow.domain.stage_sets import resolve_project_stage_set
 from workflow.domain.task_access import (
+    can_change_project_task_status,
     can_create_project_task,
     can_edit_project_task,
     can_move_project_task,
@@ -191,6 +192,15 @@ class ProjectTaskService:
 
         self._validate_stage_in_active_set(team_semester, data.stage_id)
         self._validate_dates(data.start_date, data.due_date)
+        if data.status_id not in CREATE_ALLOWED_STATUS_IDS:
+            raise WorkflowValidationError(
+                {
+                    "status_id": (
+                        "При создании задачи допустимы только статусы "
+                        "«Запланирована» и «В работе»."
+                    )
+                }
+            )
         self._validate_status(data.status_id)
         self._validate_activity_areas(data.activity_area_ids)
 
@@ -234,6 +244,14 @@ class ProjectTaskService:
         effective_fields = self._resolve_editable_fields(task, data.provided_fields)
         if not effective_fields:
             return ProjectTaskDTO(task)
+
+        if "status_id" in effective_fields:
+            assert data.status_id is not None
+            if not can_change_project_task_status(actor, task, data.status_id):
+                raise WorkflowPermissionError(
+                    "Только наставник, администратор или ЦПДС могут переводить "
+                    "задачу в статус «Выполнено» или снимать его."
+                )
 
         self._validate_task_update(task, data, effective_fields)
 

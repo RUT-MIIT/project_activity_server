@@ -10,6 +10,8 @@ from workflow.models import ProjectTask, ProjectTaskSubtask
 _SCALAR_SUBTASK_UPDATE_FIELDS = {
     "text": "text",
     "is_completed": "is_completed",
+    "completed_by": "completed_by",
+    "completed_at": "completed_at",
     "updated_at": "updated_at",
 }
 
@@ -19,7 +21,7 @@ class WorkflowTaskSubtaskRepository:
 
     def get_task_subtasks(self, task_id: int) -> list[ProjectTaskSubtask]:
         return list(
-            ProjectTaskSubtask.objects.select_related("author")
+            ProjectTaskSubtask.objects.select_related("author", "completed_by")
             .filter(task_id=task_id)
             .order_by("id")
         )

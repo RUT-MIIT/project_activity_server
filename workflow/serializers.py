@@ -7,6 +7,7 @@ from workflow.constants import (
     ARTIFACT_TITLE_MAX_LENGTH,
     ARTIFACT_URL_MAX_LENGTH,
     COMMENT_MAX_LENGTH,
+    CREATE_ALLOWED_STATUS_IDS,
     STARTER_STATUSES,
     SUBTASK_TEXT_MAX_LENGTH,
 )
@@ -47,7 +48,7 @@ class ProjectTaskCreateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255)
     description = serializers.CharField()
     stage_id = TaskIdentifierField()
-    status_id = serializers.ChoiceField(choices=_STATUS_ID_CHOICES)
+    status_id = serializers.ChoiceField(choices=CREATE_ALLOWED_STATUS_IDS)
     assignee_ids = serializers.ListField(
         child=TaskIdentifierField(), required=False, default=list
     )
@@ -55,7 +56,7 @@ class ProjectTaskCreateSerializer(serializers.Serializer):
         child=TaskIdentifierField(), allow_empty=False
     )
     start_date = TaskDateField(required=False, allow_null=True)
-    due_date = TaskDateField()
+    due_date = TaskDateField(required=False, allow_null=True)
 
 
 class ProjectTaskUpdateSerializer(serializers.Serializer):
@@ -69,7 +70,7 @@ class ProjectTaskUpdateSerializer(serializers.Serializer):
         child=TaskIdentifierField(), allow_empty=False, required=False
     )
     start_date = TaskDateField(required=False, allow_null=True)
-    due_date = TaskDateField(required=False)
+    due_date = TaskDateField(required=False, allow_null=True)
 
 
 class ProjectTaskMoveStageSerializer(serializers.Serializer):

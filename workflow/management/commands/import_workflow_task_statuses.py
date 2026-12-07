@@ -10,4 +10,4 @@ class Command(BaseCommand):
     @transaction.atomic
     def handle(self, *args, **options):
         for status_id, code in STARTER_STATUSES:
-            TaskStatus.objects.get_or_create(pk=status_id, defaults={"code": code})
+            TaskStatus.objects.update_or_create(pk=status_id, defaults={"code": code})

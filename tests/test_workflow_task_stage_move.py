@@ -37,6 +37,10 @@ def move_case():
     entry.members.create(user=assignee)
     entry.members.create(user=teammate)
 
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+    mentor = User.objects.create(email="move-mentor@example.com", first_name="Елена", role=mentor_role)
+    entry.mentors.add(mentor)
+
     stage_from = ProjectStage.objects.create(title="Анализ")
     stage_to = ProjectStage.objects.create(title="Разработка")
     foreign_stage = ProjectStage.objects.create(title="Чужой этап")
@@ -67,6 +71,7 @@ def move_case():
         "author": author,
         "assignee": assignee,
         "teammate": teammate,
+        "mentor": mentor,
         "outsider": outsider,
         "stage_from": stage_from,
         "stage_to": stage_to,
@@ -76,37 +81,43 @@ def move_case():
 
 
 def test_can_move_project_task_permissions(move_case):
-    entry = move_case["entry"]
     task = move_case["task"]
     author = move_case["author"]
     assignee = move_case["assignee"]
     teammate = move_case["teammate"]
     captain = move_case["captain"]
+    mentor = move_case["mentor"]
     outsider = move_case["outsider"]
 
-    assert can_move_project_task(author, task) is True
-    assert can_move_project_task(assignee, task) is True
+    assert can_move_project_task(captain, task) is True
+    assert can_move_project_task(mentor, task) is True
+    assert can_move_project_task(author, task) is False
+    assert can_move_project_task(assignee, task) is False
     assert can_move_project_task(teammate, task) is False
-    assert can_move_project_task(captain, task) is False
     assert can_move_project_task(outsider, task) is False
 
     admin_role, _ = Role.objects.get_or_create(code="admin", defaults={"name": "Admin"})
     admin_user = User.objects.create(email="move-admin@example.com", role=admin_role)
-    assert can_move_project_task(admin_user, task) is False
+    assert can_move_project_task(admin_user, task) is True
 
-    entry.members.filter(user=author).delete()
-    assert can_move_project_task(author, task) is False
+    cpds_role, _ = Role.objects.get_or_create(code="cpds", defaults={"name": "CPDS"})
+    cpds_user = User.objects.create(email="move-cpds@example.com", role=cpds_role)
+    assert can_move_project_task(cpds_user, task) is True
+
+    other_mentor = User.objects.create(email="move-other-mentor@example.com", role=mentor.role)
+    assert can_move_project_task(other_mentor, task) is False
 
 
 def test_api_moves_task_stage_and_records_history(move_case):
     entry = move_case["entry"]
     task = move_case["task"]
+    captain = move_case["captain"]
     assignee = move_case["assignee"]
     stage_from = move_case["stage_from"]
     stage_to = move_case["stage_to"]
 
     client = APIClient()
-    client.force_authenticate(assignee)
+    client.force_authenticate(captain)
     url = reverse("workflow:task-stage-move", args=[entry.pk, task.pk])
 
     response = client.patch(url, {"stage_id": stage_to.pk}, format="json")
@@ -131,7 +142,7 @@ def test_api_moves_task_stage_and_records_history(move_case):
 
     event = task.events.get()
     assert event.kind == "updated"
-    assert event.actor == {"id": assignee.pk, "name": "Виктор"}
+    assert event.actor == {"id": captain.pk, "name": "Анна"}
     assert event.changes == {
         "stage": {
             "before": {"id": stage_from.pk, "name": "Анализ"},
@@ -143,11 +154,11 @@ def test_api_moves_task_stage_and_records_history(move_case):
 def test_api_move_same_stage_is_idempotent(move_case):
     entry = move_case["entry"]
     task = move_case["task"]
-    author = move_case["author"]
+    mentor = move_case["mentor"]
     stage_from = move_case["stage_from"]
 
     client = APIClient()
-    client.force_authenticate(author)
+    client.force_authenticate(mentor)
     url = reverse("workflow:task-stage-move", args=[entry.pk, task.pk])
 
     response = client.patch(url, {"stage_id": stage_from.pk}, format="json")
@@ -160,6 +171,7 @@ def test_api_move_rejects_unauthorized_forbidden_and_not_found(move_case):
     entry = move_case["entry"]
     task = move_case["task"]
     author = move_case["author"]
+    assignee = move_case["assignee"]
     teammate = move_case["teammate"]
     outsider = move_case["outsider"]
     stage_to = move_case["stage_to"]
@@ -169,15 +181,11 @@ def test_api_move_rejects_unauthorized_forbidden_and_not_found(move_case):
 
     assert client.patch(url, {"stage_id": stage_to.pk}, format="json").status_code == 401
 
-    for forbidden_user in (teammate, outsider):
+    for forbidden_user in (author, assignee, teammate, outsider):
         client.force_authenticate(forbidden_user)
         assert client.patch(url, {"stage_id": stage_to.pk}, format="json").status_code == 403
 
-    entry.members.filter(user=author).delete()
-    client.force_authenticate(author)
-    assert client.patch(url, {"stage_id": stage_to.pk}, format="json").status_code == 403
-
-    client.force_authenticate(move_case["assignee"])
+    client.force_authenticate(move_case["captain"])
     wrong_team_url = reverse("workflow:task-stage-move", args=[entry.pk + 99, task.pk])
     assert client.patch(wrong_team_url, {"stage_id": stage_to.pk}, format="json").status_code == 404
 
@@ -188,7 +196,7 @@ def test_api_move_rejects_unauthorized_forbidden_and_not_found(move_case):
 def test_api_move_rejects_required_task_and_invalid_stage(move_case):
     entry = move_case["entry"]
     task = move_case["task"]
-    author = move_case["author"]
+    captain = move_case["captain"]
     teammate = move_case["teammate"]
     stage_from = move_case["stage_from"]
     stage_to = move_case["stage_to"]
@@ -197,7 +205,7 @@ def test_api_move_rejects_required_task_and_invalid_stage(move_case):
     url = reverse("workflow:task-stage-move", args=[entry.pk, task.pk])
     client = APIClient()
 
-    client.force_authenticate(author)
+    client.force_authenticate(captain)
     assert client.patch(url, {"stage_id": foreign_stage.pk}, format="json").status_code == 400
     assert client.patch(url, {"stage_id": 999999}, format="json").status_code == 400
     assert client.patch(url, {}, format="json").status_code == 400
@@ -209,8 +217,8 @@ def test_api_move_rejects_required_task_and_invalid_stage(move_case):
     client.force_authenticate(teammate)
     assert client.patch(url, {"stage_id": stage_to.pk}, format="json").status_code == 403
 
-    # Автор/исполнитель обязательной карточки получает 400
-    client.force_authenticate(author)
+    # Капитан/наставник обязательной карточки получает 400
+    client.force_authenticate(captain)
     response = client.patch(url, {"stage_id": stage_to.pk}, format="json")
     assert response.status_code == 400
     assert "isRequired" in response.data
@@ -223,12 +231,12 @@ def test_api_move_rejects_required_task_and_invalid_stage(move_case):
 def test_api_move_rolls_back_on_history_failure(move_case):
     entry = move_case["entry"]
     task = move_case["task"]
-    author = move_case["author"]
+    captain = move_case["captain"]
     stage_from = move_case["stage_from"]
     stage_to = move_case["stage_to"]
 
     client = APIClient()
-    client.force_authenticate(author)
+    client.force_authenticate(captain)
     url = reverse("workflow:task-stage-move", args=[entry.pk, task.pk])
 
     with (

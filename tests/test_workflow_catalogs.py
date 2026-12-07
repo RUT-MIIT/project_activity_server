@@ -38,10 +38,10 @@ def test_catalogs_after_initial_import(django_user_model):
     response = client.get(statuses_url)
     assert response.status_code == 200
     assert response.json() == [
-        {"id": 1, "code": "Запланировано"},
+        {"id": 1, "code": "Запланирована"},
         {"id": 2, "code": "В работе"},
-        {"id": 3, "code": "Выполнено"},
-        {"id": 4, "code": "В архиве"},
+        {"id": 3, "code": "На проверке"},
+        {"id": 4, "code": "Выполнено"},
     ]
     response = client.get(areas_url)
     assert response.status_code == 200
@@ -106,3 +106,67 @@ def test_catalog_openapi_responses_are_arrays():
         assert response_schema["type"] == "array"
         component = response_schema["items"]["$ref"].rsplit("/", 1)[-1]
         assert set(schema["components"]["schemas"][component]["properties"]) == set(fields)
+
+
+def test_import_statuses_updates_existing_and_pd47_migration_remaps():
+    from importlib import import_module
+
+    from django.apps import apps
+
+    from accounts.models import Semester, User
+    from showcase.models import ProjectApplication
+    from teams.models import Team, TeamSemester
+    from workflow.models import ProjectStage, ProjectTask
+
+    migration_mod = import_module("workflow.migrations.0010_update_task_statuses_pd47")
+
+    # 1. На пустой БД data-миграция ничего не создаёт
+    migration_mod.update_task_statuses_pd47(apps, None)
+    assert TaskStatus.objects.count() == 0
+
+    # 2. На БД со старыми статусами переносит задачи 4->1 и 3->4 и обновляет названия
+    s1 = TaskStatus.objects.create(id=1, code="Запланировано")
+    s2 = TaskStatus.objects.create(id=2, code="В работе")
+    s3 = TaskStatus.objects.create(id=3, code="Выполнено")
+    s4 = TaskStatus.objects.create(id=4, code="В архиве")
+    entry = TeamSemester.objects.create(
+        team=Team.objects.create(name="Migration Team"),
+        semester=Semester.objects.create(code="mig-sem", name="Sem", position=1),
+        captain=User.objects.create(email="mig-cap@example.com"),
+        project_application=ProjectApplication.objects.create(title="Mig Project"),
+    )
+    stage = ProjectStage.objects.create(title="Stage")
+    t_done = ProjectTask.objects.create(
+        team_semester=entry, stage=stage, status=s3, title="Done", description="Desc"
+    )
+    t_arch = ProjectTask.objects.create(
+        team_semester=entry, stage=stage, status=s4, title="Arch", description="Desc"
+    )
+    t_work = ProjectTask.objects.create(
+        team_semester=entry, stage=stage, status=s2, title="Work", description="Desc"
+    )
+    t_plan = ProjectTask.objects.create(
+        team_semester=entry, stage=stage, status=s1, title="Plan", description="Desc"
+    )
+
+    migration_mod.update_task_statuses_pd47(apps, None)
+    assert list(TaskStatus.objects.order_by("id").values_list("id", "code")) == [
+        (1, "Запланирована"),
+        (2, "В работе"),
+        (3, "На проверке"),
+        (4, "Выполнено"),
+    ]
+    t_done.refresh_from_db()
+    t_arch.refresh_from_db()
+    t_work.refresh_from_db()
+    t_plan.refresh_from_db()
+    assert t_done.status_id == 4
+    assert t_arch.status_id == 1
+    assert t_work.status_id == 2
+    assert t_plan.status_id == 1
+
+    # Повторный вызов и import_workflow_task_statuses не ломают новые статусы
+    migration_mod.update_task_statuses_pd47(apps, None)
+    call_command("import_workflow_task_statuses")
+    t_done.refresh_from_db()
+    assert t_done.status_id == 4

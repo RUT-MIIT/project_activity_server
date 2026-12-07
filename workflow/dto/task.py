@@ -20,9 +20,9 @@ class CreateProjectTaskInputDTO:
     stage_id: int
     status_id: int
     activity_area_ids: list[int]
-    due_date: date
     assignee_ids: list[int] = field(default_factory=list)
     start_date: date | None = None
+    due_date: date | None = None
 
     @classmethod
     def from_validated_data(cls, data: dict[str, Any]) -> CreateProjectTaskInputDTO:
@@ -34,7 +34,7 @@ class CreateProjectTaskInputDTO:
             assignee_ids=list(data.get("assignee_ids") or []),
             activity_area_ids=list(data["activity_area_ids"]),
             start_date=data.get("start_date"),
-            due_date=data["due_date"],
+            due_date=data.get("due_date"),
         )
 
 

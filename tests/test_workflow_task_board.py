@@ -486,8 +486,15 @@ def test_task_detail_get_and_editing_materialized_required_task_without_due_date
         "isRequired": True,
     }
 
-    # Участник команды может назначить исполнителя и сменить статус без падения на due_date=None
-    patch_resp = _client_for(board_case["member"]).patch(
+    # Рядовой участник получает 403 при попытке редактировать обязательную задачу, а капитан может без падения на due_date=None
+    forbidden_patch = _client_for(board_case["member"]).patch(
+        _task_url(entry.pk, task_id),
+        data={"assignee_ids": [board_case["member"].pk], "status_id": 2},
+        format="json",
+    )
+    assert forbidden_patch.status_code == 403
+
+    patch_resp = _client_for(board_case["captain"]).patch(
         _task_url(entry.pk, task_id),
         data={"assignee_ids": [board_case["member"].pk], "status_id": 2},
         format="json",

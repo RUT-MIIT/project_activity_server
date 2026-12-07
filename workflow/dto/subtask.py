@@ -7,7 +7,10 @@ from typing import Any
 
 from django.utils import timezone
 
-from workflow.domain.task_access import can_manage_project_task_subtasks
+from workflow.domain.task_access import (
+    can_manage_project_task_subtasks,
+    can_toggle_project_task_subtask,
+)
 from workflow.dto.common import serialize_workflow_author
 from workflow.models import ProjectTaskSubtask
 
@@ -78,6 +81,7 @@ class ProjectTaskSubtaskDTO:
         *,
         actor: Any,
         can_manage: bool | None = None,
+        can_toggle: bool | None = None,
         assignee_ids: list[int] | None = None,
         activity_area_ids: list[int] | None = None,
     ) -> None:
@@ -85,6 +89,16 @@ class ProjectTaskSubtaskDTO:
         self.task_id = subtask.task_id
         self.text = subtask.text
         self.is_completed = subtask.is_completed
+        self.completed_by = (
+            serialize_workflow_author(subtask.completed_by)
+            if subtask.completed_by_id is not None and subtask.completed_by is not None
+            else None
+        )
+        self.completed_at = (
+            timezone.localtime(subtask.completed_at).isoformat()
+            if subtask.completed_at is not None
+            else None
+        )
         self.assignee_ids = (
             assignee_ids
             if assignee_ids is not None
@@ -109,6 +123,11 @@ class ProjectTaskSubtaskDTO:
         )
         self.can_edit = has_manage_access
         self.can_delete = has_manage_access
+        self.can_toggle_completed = (
+            can_toggle
+            if can_toggle is not None
+            else (True if has_manage_access else can_toggle_project_task_subtask(actor, subtask))
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -116,6 +135,8 @@ class ProjectTaskSubtaskDTO:
             "task_id": self.task_id,
             "text": self.text,
             "isCompleted": self.is_completed,
+            "completed_by": self.completed_by,
+            "completed_at": self.completed_at,
             "assignee_ids": self.assignee_ids,
             "activity_area_ids": self.activity_area_ids,
             "author": self.author,
@@ -123,4 +144,5 @@ class ProjectTaskSubtaskDTO:
             "updated_at": self.updated_at,
             "can_edit": self.can_edit,
             "can_delete": self.can_delete,
+            "can_toggle_completed": self.can_toggle_completed,
         }

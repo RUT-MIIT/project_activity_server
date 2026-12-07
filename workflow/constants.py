@@ -1,9 +1,13 @@
 PLANNED_STATUS_ID = 1
+IN_PROGRESS_STATUS_ID = 2
+IN_REVIEW_STATUS_ID = 3
+DONE_STATUS_ID = 4
+CREATE_ALLOWED_STATUS_IDS = (PLANNED_STATUS_ID, IN_PROGRESS_STATUS_ID)
 STARTER_STATUSES = (
-    (PLANNED_STATUS_ID, "Запланировано"),
-    (2, "В работе"),
-    (3, "Выполнено"),
-    (4, "В архиве"),
+    (PLANNED_STATUS_ID, "Запланирована"),
+    (IN_PROGRESS_STATUS_ID, "В работе"),
+    (IN_REVIEW_STATUS_ID, "На проверке"),
+    (DONE_STATUS_ID, "Выполнено"),
 )
 COMMENT_MAX_LENGTH = 2000
 SUBTASK_TEXT_MAX_LENGTH = 500
