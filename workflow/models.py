@@ -2,6 +2,7 @@ import posixpath
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 
@@ -64,18 +65,111 @@ class ProjectStageSetItem(models.Model):
         ]
 
 
+class RequiredProjectTaskTemplate(models.Model):
+    stage_set = models.ForeignKey(
+        ProjectStageSet,
+        on_delete=models.CASCADE,
+        related_name="required_task_templates",
+        verbose_name="Набор этапов",
+    )
+    stage = models.ForeignKey(
+        ProjectStage,
+        on_delete=models.PROTECT,
+        related_name="required_task_templates",
+        verbose_name="Этап",
+    )
+    title = models.CharField("Название", max_length=255)
+    description = models.TextField("Описание")
+    start_date = models.DateField("Дата начала", null=True, blank=True)
+    due_date = models.DateField("Срок выполнения", null=True, blank=True)
+    activity_areas = models.ManyToManyField(
+        ActivityArea,
+        related_name="+",
+        blank=True,
+        verbose_name="Сферы деятельности",
+    )
+    position = models.PositiveIntegerField(
+        "Позиция",
+        default=1,
+        validators=[MinValueValidator(1)],
+    )
+    is_active = models.BooleanField("Активен", default=True)
+
+    class Meta:
+        verbose_name = "Шаблон обязательной задачи"
+        verbose_name_plural = "Шаблоны обязательных задач"
+        ordering = ["stage_set_id", "stage_id", "position", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(position__gt=0),
+                name="workflow_required_template_position_gt_zero",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["stage_set", "is_active", "position", "id"],
+                name="workflow_req_tpl_set_active",
+            ),
+        ]
+
+    def clean(self) -> None:
+        errors: dict[str, str] = {}
+        if self.stage_set_id and self.stage_id:
+            in_set = ProjectStageSetItem.objects.filter(
+                stage_set_id=self.stage_set_id,
+                stage_id=self.stage_id,
+            ).exists()
+            if not in_set:
+                errors["stage"] = "Выбранный этап не входит в указанный набор этапов."
+        if self.start_date and self.due_date and self.due_date < self.start_date:
+            errors["due_date"] = "Дата окончания должна быть не раньше даты начала."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self) -> str:
+        return self.title
+
+
 class ProjectTask(models.Model):
     team_semester = models.ForeignKey("teams.TeamSemester", on_delete=models.CASCADE, related_name="project_tasks")
     stage = models.ForeignKey(ProjectStage, on_delete=models.PROTECT)
     status = models.ForeignKey(TaskStatus, on_delete=models.PROTECT)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    required_template = models.ForeignKey(
+        RequiredProjectTaskTemplate,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_tasks",
+    )
     title = models.CharField(max_length=255)
     description = models.TextField()
     start_date = models.DateField(null=True, blank=True)
-    due_date = models.DateField()
+    due_date = models.DateField(null=True, blank=True)
     assignees = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name="+", blank=True)
     activity_areas = models.ManyToManyField(ActivityArea, related_name="+")
     is_required = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["team_semester", "required_template"],
+                condition=models.Q(required_template__isnull=False),
+                name="workflow_unique_team_required_template",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["team_semester", "id"],
+                name="workflow_task_team_sem_order",
+            ),
+        ]
 
 
 class ProjectTaskComment(models.Model):

@@ -85,7 +85,7 @@ class ProjectTaskDTO:
         self.assignee_ids = list(task.assignees.values_list("pk", flat=True))
         self.activity_area_ids = list(task.activity_areas.values_list("pk", flat=True))
         self.start_date = task.start_date.isoformat() if task.start_date else None
-        self.due_date = task.due_date.isoformat()
+        self.due_date = task.due_date.isoformat() if task.due_date else None
         self.is_required = task.is_required
 
     def to_dict(self) -> dict[str, Any]:

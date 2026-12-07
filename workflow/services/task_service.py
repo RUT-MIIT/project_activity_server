@@ -19,6 +19,7 @@ from workflow.domain.task_access import (
     can_create_project_task,
     can_edit_project_task,
     can_move_project_task,
+    can_view_project_task,
 )
 from workflow.domain.task_history import capture_task_update, record_task_creation
 from workflow.dto.task import (
@@ -59,8 +60,8 @@ class ProjectTaskService:
                 {"stage_id": "Этап не входит в действующий набор команды."}
             )
 
-    def _validate_dates(self, start_date: date | None, due_date: date) -> None:
-        if start_date and due_date < start_date:
+    def _validate_dates(self, start_date: date | None, due_date: date | None) -> None:
+        if start_date and due_date is not None and due_date < start_date:
             raise WorkflowValidationError(
                 {"due_date": "Дата окончания должна быть не раньше даты начала."}
             )
@@ -131,7 +132,6 @@ class ProjectTaskService:
             due_date = (
                 data.due_date if "due_date" in effective_fields else task.due_date
             )
-            assert due_date is not None
             self._validate_dates(start_date, due_date)
 
         if "status_id" in effective_fields:
@@ -156,6 +156,20 @@ class ProjectTaskService:
         self._validate_status_requires_assignee(
             resulting_status_id, resulting_assignees
         )
+
+    def get_task(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        task_id: int,
+    ) -> ProjectTaskDTO:
+        task = self.task_repo.get_task_with_team_semester(task_id, team_semester_id)
+        if task is None:
+            raise WorkflowNotFoundError("Задача не найдена.")
+        if not can_view_project_task(actor, task.team_semester):
+            raise WorkflowPermissionError("Нет доступа к просмотру этой задачи.")
+        return ProjectTaskDTO(task)
 
     @transaction.atomic
     def create_task(

@@ -68,7 +68,10 @@ class WorkflowTaskRepository:
         self, task_id: int, team_semester_id: int
     ) -> ProjectTask | None:
         return (
-            ProjectTask.objects.select_related("team_semester")
+            ProjectTask.objects.select_related(
+                "team_semester",
+                "team_semester__team__home_study_group",
+            )
             .filter(pk=task_id, team_semester_id=team_semester_id)
             .first()
         )

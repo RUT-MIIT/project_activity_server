@@ -558,7 +558,7 @@ def test_task_edit_openapi():
     path_item = schema["paths"][
         "/api/workflow/team-semesters/{team_semester_id}/tasks/{task_id}/"
     ]
-    assert set(path_item.keys()) == {"patch"}
+    assert set(path_item.keys()) == {"get", "patch"}
     operation = path_item["patch"]
     request_ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
     response_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]

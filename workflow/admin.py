@@ -6,6 +6,7 @@ from workflow.models import (
     ProjectStage,
     ProjectStageSet,
     ProjectStageSetItem,
+    RequiredProjectTaskTemplate,
     TaskStatus,
 )
 
@@ -93,3 +94,13 @@ class ProjectStageSetAdmin(admin.ModelAdmin):
     list_display = ("title",)
     search_fields = ("title",)
     inlines = (ProjectStageSetItemInline,)
+
+
+@admin.register(RequiredProjectTaskTemplate)
+class RequiredProjectTaskTemplateAdmin(admin.ModelAdmin):
+    list_display = ("title", "stage_set", "stage", "position", "is_active", "due_date")
+    list_filter = ("stage_set", "stage", "is_active")
+    search_fields = ("title", "description")
+    filter_horizontal = ("activity_areas",)
+    autocomplete_fields = ("stage_set", "stage")
+    ordering = ("stage_set", "stage", "position", "id")

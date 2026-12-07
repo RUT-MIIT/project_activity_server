@@ -30,7 +30,7 @@ def build_task_snapshot(task: ProjectTask) -> dict[str, Any]:
         "title": task.title,
         "description": task.description,
         "start_date": task.start_date.isoformat() if task.start_date else None,
-        "due_date": task.due_date.isoformat(),
+        "due_date": task.due_date.isoformat() if task.due_date else None,
         "stage": _named_value(task.stage, task.stage.title),
         "status": _named_value(task.status, task.status.code),
         "assignees": [_person(user) for user in task.assignees.order_by("pk")],

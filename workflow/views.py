@@ -32,6 +32,7 @@ from workflow.serializers import (
     TaskStatusSerializer,
 )
 from workflow.services.task_artifact_service import ProjectTaskArtifactService
+from workflow.services.task_board_service import ProjectTaskBoardService
 from workflow.services.task_comment_service import ProjectTaskCommentService
 from workflow.services.task_history_service import ProjectTaskHistoryService
 from workflow.services.task_service import ProjectTaskService
@@ -43,14 +44,60 @@ _PROJECT_TASK_RESPONSE_SCHEMA = inline_serializer(
         "team_semester_id": serializers.IntegerField(),
         "stage_id": serializers.IntegerField(),
         "status_id": serializers.IntegerField(),
-        "created_by_id": serializers.IntegerField(),
+        "created_by_id": serializers.IntegerField(allow_null=True),
         "title": serializers.CharField(),
         "description": serializers.CharField(),
         "assignee_ids": serializers.ListField(child=serializers.IntegerField()),
         "activity_area_ids": serializers.ListField(child=serializers.IntegerField()),
         "start_date": serializers.DateField(allow_null=True),
-        "due_date": serializers.DateField(),
+        "due_date": serializers.DateField(allow_null=True),
         "isRequired": serializers.BooleanField(),
+    },
+)
+
+_PROJECT_BOARD_TASK_SCHEMA = inline_serializer(
+    name="ProjectBoardTask",
+    fields={
+        "id": serializers.IntegerField(),
+        "stage_id": serializers.IntegerField(),
+        "status_id": serializers.IntegerField(),
+        "created_by_id": serializers.IntegerField(allow_null=True),
+        "title": serializers.CharField(),
+        "start_date": serializers.DateField(allow_null=True),
+        "due_date": serializers.DateField(allow_null=True),
+        "isRequired": serializers.BooleanField(),
+        "assignee_ids": serializers.ListField(child=serializers.IntegerField()),
+        "activity_area_ids": serializers.ListField(child=serializers.IntegerField()),
+        "comments_count": serializers.IntegerField(),
+        "artifacts_count": serializers.IntegerField(),
+    },
+)
+
+_PROJECT_BOARD_STAGE_SCHEMA = inline_serializer(
+    name="ProjectBoardStage",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "description": serializers.CharField(),
+        "position": serializers.IntegerField(),
+        "tasks": type(_PROJECT_BOARD_TASK_SCHEMA)(many=True),
+    },
+)
+
+_PROJECT_BOARD_RESPONSE_SCHEMA = inline_serializer(
+    name="ProjectBoard",
+    fields={
+        "team_semester_id": serializers.IntegerField(),
+        "stage_set": inline_serializer(
+            name="ProjectBoardStageSet",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "title": serializers.CharField(),
+            },
+        ),
+        "stages": type(_PROJECT_BOARD_STAGE_SCHEMA)(many=True),
+        "out_of_set_tasks": type(_PROJECT_BOARD_TASK_SCHEMA)(many=True),
     },
 )
 
@@ -146,6 +193,22 @@ class ActivityAreaListView(ListAPIView):
     pagination_class = None
 
 
+class ProjectTaskBoardView(GenericAPIView):
+    serializer_class = type(_PROJECT_BOARD_RESPONSE_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: _PROJECT_BOARD_RESPONSE_SCHEMA})
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            board_dto = ProjectTaskBoardService().get_board(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+            )
+
+        return Response(board_dto.to_dict(), status=status.HTTP_200_OK)
+
+
 class ProjectTaskCreateView(GenericAPIView):
     serializer_class = ProjectTaskCreateSerializer
 
@@ -170,6 +233,17 @@ class ProjectTaskCreateView(GenericAPIView):
 
 class ProjectTaskUpdateView(GenericAPIView):
     serializer_class = ProjectTaskUpdateSerializer
+
+    @extend_schema(responses={200: _PROJECT_TASK_RESPONSE_SCHEMA})
+    def get(self, request, team_semester_id, task_id):
+        with _map_domain_errors():
+            task_dto = ProjectTaskService().get_task(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+            )
+
+        return Response(task_dto.to_dict(), status=status.HTTP_200_OK)
 
     @extend_schema(
         request=ProjectTaskUpdateSerializer,
