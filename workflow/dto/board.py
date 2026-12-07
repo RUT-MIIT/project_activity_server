@@ -18,6 +18,8 @@ class ProjectBoardTaskDTO:
         activity_area_ids: list[int],
         comments_count: int,
         artifacts_count: int,
+        subtasks_count: int = 0,
+        completed_subtasks_count: int = 0,
     ) -> None:
         self.id = task.pk
         self.stage_id = task.stage_id
@@ -31,6 +33,8 @@ class ProjectBoardTaskDTO:
         self.activity_area_ids = activity_area_ids
         self.comments_count = comments_count
         self.artifacts_count = artifacts_count
+        self.subtasks_count = subtasks_count
+        self.completed_subtasks_count = completed_subtasks_count
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +50,8 @@ class ProjectBoardTaskDTO:
             "activity_area_ids": self.activity_area_ids,
             "comments_count": self.comments_count,
             "artifacts_count": self.artifacts_count,
+            "subtasks_count": self.subtasks_count,
+            "completed_subtasks_count": self.completed_subtasks_count,
         }
 
 

@@ -28,6 +28,7 @@ from workflow.models import (
     ProjectTaskArtifact,
     ProjectTaskComment,
     ProjectTaskEvent,
+    ProjectTaskSubtask,
     RequiredProjectTaskTemplate,
 )
 
@@ -237,6 +238,8 @@ def test_board_without_stage_set_returns_empty_stages_and_preserves_existing_tas
                 "activity_area_ids": [],
                 "comments_count": 0,
                 "artifacts_count": 0,
+                "subtasks_count": 0,
+                "completed_subtasks_count": 0,
             }
         ],
     }
@@ -365,6 +368,24 @@ def test_board_sorting_archived_badges_and_out_of_set_tasks(board_case):
         title="Ссылка",
         external_url="https://example.com",
     )
+    ProjectTaskSubtask.objects.create(
+        task=regular_1,
+        author=board_case["member"],
+        text="Подзадача 1",
+        is_completed=True,
+    )
+    ProjectTaskSubtask.objects.create(
+        task=regular_1,
+        author=board_case["captain"],
+        text="Подзадача 2",
+        is_completed=False,
+    )
+    ProjectTaskSubtask.objects.create(
+        task=regular_1,
+        author=board_case["captain"],
+        text="Подзадача 3",
+        is_completed=True,
+    )
 
     archived_task = ProjectTask.objects.create(
         team_semester=entry,
@@ -411,6 +432,8 @@ def test_board_sorting_archived_badges_and_out_of_set_tasks(board_case):
     assert regular_payload["activity_area_ids"] == [board_case["area2"].pk]
     assert regular_payload["comments_count"] == 2
     assert regular_payload["artifacts_count"] == 1
+    assert regular_payload["subtasks_count"] == 3
+    assert regular_payload["completed_subtasks_count"] == 2
     assert "description" not in regular_payload
 
     assert stage1_tasks[2]["id"] == archived_task.pk
@@ -606,6 +629,12 @@ def test_board_has_no_n_plus_one_and_does_not_fetch_description(board_case):
         title="Ссылка",
         external_url="https://example.com/1",
     )
+    ProjectTaskSubtask.objects.create(
+        task=t1,
+        author=board_case["member"],
+        text="Подзадача малой доски",
+        is_completed=True,
+    )
 
     # Прогреваем (материализуем обязательную задачу)
     assert client.get(url).status_code == 200
@@ -666,6 +695,15 @@ def test_board_has_no_n_plus_one_and_does_not_fetch_description(board_case):
                 title=f"Ссылка {i}-{a}",
                 external_url=f"https://example.com/{i}/{a}",
             )
+        for s in range(3):
+            subtask = ProjectTaskSubtask.objects.create(
+                task=task,
+                author=board_case["captain"],
+                text=f"Подзадача {i}-{s}",
+                is_completed=(s % 2 == 0),
+            )
+            subtask.assignees.add(board_case["member"])
+            subtask.activity_areas.add(board_case["area1"])
 
     # Прогреваем новые шаблоны (холодное досоздание идёт пакетом)
     with CaptureQueriesContext(connection) as cold_ctx:
@@ -707,6 +745,8 @@ def test_board_and_task_detail_openapi_schema():
     assert "description" not in board_task_props
     assert "comments_count" in board_task_props
     assert "artifacts_count" in board_task_props
+    assert "subtasks_count" in board_task_props
+    assert "completed_subtasks_count" in board_task_props
     assert "isRequired" in board_task_props
 
     task_props = components["ProjectTask"]["properties"]

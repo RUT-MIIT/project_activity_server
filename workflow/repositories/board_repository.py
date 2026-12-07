@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 
 from teams.models import TeamSemester
 from workflow.constants import PLANNED_STATUS_ID
@@ -14,6 +14,7 @@ from workflow.models import (
     ProjectTask,
     ProjectTaskArtifact,
     ProjectTaskComment,
+    ProjectTaskSubtask,
     RequiredProjectTaskTemplate,
 )
 
@@ -200,4 +201,19 @@ class WorkflowBoardRepository:
             for row in ProjectTaskArtifact.objects.filter(task_id__in=task_ids)
             .values("task_id")
             .annotate(count=Count("id"))
+        }
+
+    def get_task_subtasks_counts_map(
+        self, task_ids: list[int]
+    ) -> dict[int, tuple[int, int]]:
+        if not task_ids:
+            return {}
+        return {
+            row["task_id"]: (row["total"], row["completed"])
+            for row in ProjectTaskSubtask.objects.filter(task_id__in=task_ids)
+            .values("task_id")
+            .annotate(
+                total=Count("id"),
+                completed=Count("id", filter=Q(is_completed=True)),
+            )
         }

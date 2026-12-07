@@ -98,6 +98,7 @@ class ProjectTaskBoardService:
         areas_map = self.board_repo.get_task_activity_area_ids_map(task_ids)
         comments_count_map = self.board_repo.get_task_comments_count_map(task_ids)
         artifacts_count_map = self.board_repo.get_task_artifacts_count_map(task_ids)
+        subtasks_counts_map = self.board_repo.get_task_subtasks_counts_map(task_ids)
 
         tasks_by_stage: dict[int, list[ProjectTask]] = defaultdict(list)
         out_of_set_raw: list[ProjectTask] = []
@@ -108,12 +109,17 @@ class ProjectTaskBoardService:
                 out_of_set_raw.append(task)
 
         def _build_dto(task: ProjectTask) -> ProjectBoardTaskDTO:
+            subtasks_count, completed_subtasks_count = subtasks_counts_map.get(
+                task.pk, (0, 0)
+            )
             return ProjectBoardTaskDTO(
                 task,
                 assignee_ids=assignees_map.get(task.pk, []),
                 activity_area_ids=areas_map.get(task.pk, []),
                 comments_count=comments_count_map.get(task.pk, 0),
                 artifacts_count=artifacts_count_map.get(task.pk, 0),
+                subtasks_count=subtasks_count,
+                completed_subtasks_count=completed_subtasks_count,
             )
 
         stages_dto = [

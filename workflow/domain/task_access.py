@@ -74,6 +74,31 @@ def can_add_project_task_artifact(user: User, task: ProjectTask) -> bool:
     return can_view_project_task(user, task.team_semester)
 
 
+def can_view_project_task_subtasks(user: User, task: ProjectTask) -> bool:
+    """Проверяет право просмотра подзадач карточки."""
+    return can_view_project_task(user, task.team_semester)
+
+
+def can_manage_project_task_subtasks(user: User, task: ProjectTask) -> bool:
+    """Проверяет право создания, редактирования и удаления подзадач карточки."""
+    return can_edit_project_task(user, task)
+
+
+def can_create_project_task_subtask(user: User, task: ProjectTask) -> bool:
+    """Проверяет право создания подзадачи."""
+    return can_manage_project_task_subtasks(user, task)
+
+
+def can_edit_project_task_subtask(user: User, task: ProjectTask) -> bool:
+    """Проверяет право редактирования подзадачи."""
+    return can_manage_project_task_subtasks(user, task)
+
+
+def can_delete_project_task_subtask(user: User, task: ProjectTask) -> bool:
+    """Проверяет право удаления подзадачи."""
+    return can_manage_project_task_subtasks(user, task)
+
+
 def _has_team_task_access(user: User, team_semester: TeamSemester) -> bool:
     role = get_role_code(user)
     if role in {"admin", "cpds"} or team_semester.captain_id == user.pk:

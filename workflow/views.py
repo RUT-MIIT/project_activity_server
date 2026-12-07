@@ -16,18 +16,29 @@ from workflow.domain.exceptions import (
     WorkflowPermissionError,
     WorkflowValidationError,
 )
+from workflow.dto.subtask import (
+    CreateProjectTaskSubtaskInputDTO,
+    UpdateProjectTaskSubtaskInputDTO,
+)
 from workflow.dto.task import (
     CreateProjectTaskInputDTO,
     ProjectTaskEventDTO,
     UpdateProjectTaskInputDTO,
 )
-from workflow.models import ActivityArea, ProjectTaskArtifact, TaskStatus
+from workflow.models import (
+    ActivityArea,
+    ProjectTaskArtifact,
+    ProjectTaskEvent,
+    TaskStatus,
+)
 from workflow.serializers import (
     ActivityAreaSerializer,
     ProjectTaskArtifactCreateSerializer,
     ProjectTaskCommentWriteSerializer,
     ProjectTaskCreateSerializer,
     ProjectTaskMoveStageSerializer,
+    ProjectTaskSubtaskCreateSerializer,
+    ProjectTaskSubtaskUpdateSerializer,
     ProjectTaskUpdateSerializer,
     TaskStatusSerializer,
 )
@@ -36,6 +47,7 @@ from workflow.services.task_board_service import ProjectTaskBoardService
 from workflow.services.task_comment_service import ProjectTaskCommentService
 from workflow.services.task_history_service import ProjectTaskHistoryService
 from workflow.services.task_service import ProjectTaskService
+from workflow.services.task_subtask_service import ProjectTaskSubtaskService
 
 _PROJECT_TASK_RESPONSE_SCHEMA = inline_serializer(
     name="ProjectTask",
@@ -70,6 +82,8 @@ _PROJECT_BOARD_TASK_SCHEMA = inline_serializer(
         "activity_area_ids": serializers.ListField(child=serializers.IntegerField()),
         "comments_count": serializers.IntegerField(),
         "artifacts_count": serializers.IntegerField(),
+        "subtasks_count": serializers.IntegerField(),
+        "completed_subtasks_count": serializers.IntegerField(),
     },
 )
 
@@ -105,9 +119,7 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
     name="ProjectTaskEvent",
     fields={
         "id": serializers.IntegerField(),
-        "kind": serializers.ChoiceField(
-            choices=["created", "updated", "comment_added", "artifact_added"]
-        ),
+        "kind": serializers.ChoiceField(choices=ProjectTaskEvent.Kind.values),
         "created_at": serializers.DateTimeField(),
         "actor": inline_serializer(
             name="ProjectTaskEventActor",
@@ -162,6 +174,31 @@ _PROJECT_TASK_COMMENT_SCHEMA = inline_serializer(
         "created_at": serializers.DateTimeField(),
         "updated_at": serializers.DateTimeField(allow_null=True),
         "is_edited": serializers.BooleanField(),
+        "can_edit": serializers.BooleanField(),
+        "can_delete": serializers.BooleanField(),
+    },
+)
+
+_PROJECT_TASK_SUBTASK_SCHEMA = inline_serializer(
+    name="ProjectTaskSubtask",
+    fields={
+        "id": serializers.IntegerField(),
+        "task_id": serializers.IntegerField(),
+        "text": serializers.CharField(),
+        "isCompleted": serializers.BooleanField(),
+        "assignee_ids": serializers.ListField(child=serializers.IntegerField()),
+        "activity_area_ids": serializers.ListField(child=serializers.IntegerField()),
+        "author": inline_serializer(
+            name="ProjectTaskSubtaskAuthor",
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "created_at": serializers.DateTimeField(),
+        "updated_at": serializers.DateTimeField(allow_null=True),
         "can_edit": serializers.BooleanField(),
         "can_delete": serializers.BooleanField(),
     },
@@ -468,3 +505,80 @@ class ProjectTaskArtifactDownloadView(GenericAPIView):
         )
         response["X-Content-Type-Options"] = "nosniff"
         return response
+
+
+class ProjectTaskSubtaskListCreateView(GenericAPIView):
+    serializer_class = ProjectTaskSubtaskCreateSerializer
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: type(_PROJECT_TASK_SUBTASK_SCHEMA)(many=True)})
+    def get(self, request, team_semester_id, task_id):
+        with _map_domain_errors():
+            subtasks = ProjectTaskSubtaskService().list_subtasks(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+            )
+
+        payload = [subtask.to_dict() for subtask in subtasks]
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        request=ProjectTaskSubtaskCreateSerializer,
+        responses={201: _PROJECT_TASK_SUBTASK_SCHEMA},
+    )
+    def post(self, request, team_semester_id, task_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dto = CreateProjectTaskSubtaskInputDTO.from_validated_data(
+            serializer.validated_data
+        )
+
+        with _map_domain_errors():
+            subtask_dto = ProjectTaskSubtaskService().create_subtask(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                data=dto,
+            )
+
+        return Response(subtask_dto.to_dict(), status=status.HTTP_201_CREATED)
+
+
+class ProjectTaskSubtaskDetailView(GenericAPIView):
+    serializer_class = ProjectTaskSubtaskUpdateSerializer
+
+    @extend_schema(
+        request=ProjectTaskSubtaskUpdateSerializer,
+        responses={200: _PROJECT_TASK_SUBTASK_SCHEMA},
+    )
+    def patch(self, request, team_semester_id, task_id, subtask_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dto = UpdateProjectTaskSubtaskInputDTO.from_validated_data(
+            serializer.validated_data
+        )
+
+        with _map_domain_errors():
+            subtask_dto = ProjectTaskSubtaskService().update_subtask(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                subtask_id=subtask_id,
+                data=dto,
+            )
+
+        return Response(subtask_dto.to_dict(), status=status.HTTP_200_OK)
+
+    @extend_schema(responses={204: None})
+    def delete(self, request, team_semester_id, task_id, subtask_id):
+        with _map_domain_errors():
+            ProjectTaskSubtaskService().delete_subtask(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+                subtask_id=subtask_id,
+            )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)

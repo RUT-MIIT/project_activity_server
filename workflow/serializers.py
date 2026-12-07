@@ -8,6 +8,7 @@ from workflow.constants import (
     ARTIFACT_URL_MAX_LENGTH,
     COMMENT_MAX_LENGTH,
     STARTER_STATUSES,
+    SUBTASK_TEXT_MAX_LENGTH,
 )
 from workflow.models import ActivityArea, ProjectTaskArtifact, TaskStatus
 
@@ -98,4 +99,27 @@ class ProjectTaskArtifactCreateSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
         allow_empty_file=True,
+    )
+
+
+class ProjectTaskSubtaskCreateSerializer(serializers.Serializer):
+    """Лёгкий input-сериализатор для создания подзадачи."""
+
+    text = serializers.CharField(max_length=SUBTASK_TEXT_MAX_LENGTH)
+    assignee_ids = serializers.ListField(
+        child=TaskIdentifierField(), required=False, default=list
+    )
+    activity_area_ids = serializers.ListField(
+        child=TaskIdentifierField(), required=False, default=list
+    )
+
+
+class ProjectTaskSubtaskUpdateSerializer(serializers.Serializer):
+    """Лёгкий input-сериализатор для частичного редактирования подзадачи."""
+
+    text = serializers.CharField(max_length=SUBTASK_TEXT_MAX_LENGTH, required=False)
+    isCompleted = serializers.BooleanField(required=False)
+    assignee_ids = serializers.ListField(child=TaskIdentifierField(), required=False)
+    activity_area_ids = serializers.ListField(
+        child=TaskIdentifierField(), required=False
     )

@@ -12,6 +12,7 @@ from workflow.models import (
     ProjectTaskArtifact,
     ProjectTaskComment,
     ProjectTaskEvent,
+    ProjectTaskSubtask,
 )
 from workflow.repositories.task_repository import WorkflowTaskRepository
 
@@ -139,6 +140,100 @@ def record_task_artifact_creation(
         kind=ProjectTaskEvent.Kind.ARTIFACT_ADDED,
         actor=_person(actor),
         changes=build_artifact_addition_changes(artifact, url=url),
+    )
+
+
+def build_subtask_snapshot(subtask: ProjectTaskSubtask) -> dict[str, Any]:
+    """Строит нормализованный снимок подзадачи для журнала событий."""
+    return {
+        "id": subtask.pk,
+        "text": subtask.text,
+        "isCompleted": subtask.is_completed,
+        "assignees": [_person(user) for user in subtask.assignees.order_by("pk")],
+        "activity_areas": [
+            _named_value(area, area.title)
+            for area in subtask.activity_areas.order_by("pk")
+        ],
+    }
+
+
+def build_subtask_creation_changes(subtask: ProjectTaskSubtask) -> dict[str, Any]:
+    """Строит снимок созданной подзадачи для события истории."""
+    return {
+        "subtask": {
+            "before": None,
+            "after": build_subtask_snapshot(subtask),
+        }
+    }
+
+
+def build_subtask_update_changes(
+    before: dict[str, Any], after: dict[str, Any]
+) -> dict[str, Any]:
+    """Строит снимок изменённой подзадачи для события истории."""
+    return {
+        "subtask": {
+            "before": before,
+            "after": after,
+        }
+    }
+
+
+def build_subtask_deletion_changes(before: dict[str, Any]) -> dict[str, Any]:
+    """Строит снимок удалённой подзадачи для события истории."""
+    return {
+        "subtask": {
+            "before": before,
+            "after": None,
+        }
+    }
+
+
+def record_task_subtask_creation(
+    subtask: ProjectTaskSubtask,
+    *,
+    actor: Any,
+    task_repo: WorkflowTaskRepository | None = None,
+) -> ProjectTaskEvent:
+    repo = task_repo or WorkflowTaskRepository()
+    return repo.create_task_event(
+        task=subtask.task,
+        kind=ProjectTaskEvent.Kind.SUBTASK_CREATED,
+        actor=_person(actor),
+        changes=build_subtask_creation_changes(subtask),
+    )
+
+
+def record_task_subtask_update(
+    task: ProjectTask,
+    *,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    actor: Any,
+    task_repo: WorkflowTaskRepository | None = None,
+) -> ProjectTaskEvent:
+    repo = task_repo or WorkflowTaskRepository()
+    return repo.create_task_event(
+        task=task,
+        kind=ProjectTaskEvent.Kind.SUBTASK_UPDATED,
+        actor=_person(actor),
+        changes=build_subtask_update_changes(before, after),
+    )
+
+
+def record_task_subtask_deletion(
+    task: ProjectTask,
+    *,
+    before: dict[str, Any],
+    actor: Any,
+    task_repo: WorkflowTaskRepository | None = None,
+) -> ProjectTaskEvent:
+    repo = task_repo or WorkflowTaskRepository()
+    return repo.create_task_event(
+        task=task,
+        kind=ProjectTaskEvent.Kind.SUBTASK_DELETED,
+        actor=_person(actor),
+        changes=build_subtask_deletion_changes(before),
     )
 
 

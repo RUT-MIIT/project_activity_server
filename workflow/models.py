@@ -172,6 +172,31 @@ class ProjectTask(models.Model):
         ]
 
 
+class ProjectTaskSubtask(models.Model):
+    task = models.ForeignKey(
+        ProjectTask, on_delete=models.CASCADE, related_name="subtasks"
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    text = models.CharField(max_length=500)
+    is_completed = models.BooleanField(default=False)
+    assignees = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, related_name="+", blank=True
+    )
+    activity_areas = models.ManyToManyField(
+        ActivityArea, related_name="+", blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["task", "id"], name="workflow_task_subtask_order")
+        ]
+
+
 class ProjectTaskComment(models.Model):
     task = models.ForeignKey(
         ProjectTask, on_delete=models.CASCADE, related_name="comments"
@@ -240,6 +265,9 @@ class ProjectTaskEvent(models.Model):
         UPDATED = "updated", "Изменение"
         COMMENT_ADDED = "comment_added", "Добавление комментария"
         ARTIFACT_ADDED = "artifact_added", "Добавление артефакта"
+        SUBTASK_CREATED = "subtask_created", "Добавление подзадачи"
+        SUBTASK_UPDATED = "subtask_updated", "Изменение подзадачи"
+        SUBTASK_DELETED = "subtask_deleted", "Удаление подзадачи"
 
     task = models.ForeignKey(ProjectTask, on_delete=models.CASCADE, related_name="events")
     kind = models.CharField(max_length=32, choices=Kind.choices)

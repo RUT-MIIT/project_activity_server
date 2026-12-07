@@ -10,6 +10,8 @@ from workflow.views import (
     ProjectTaskCreateView,
     ProjectTaskHistoryView,
     ProjectTaskMoveStageView,
+    ProjectTaskSubtaskDetailView,
+    ProjectTaskSubtaskListCreateView,
     ProjectTaskUpdateView,
     TaskStatusListView,
 )
@@ -59,5 +61,15 @@ urlpatterns = [
         "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/artifacts/<int:artifact_id>/download/",
         ProjectTaskArtifactDownloadView.as_view(),
         name="task-artifact-download",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/subtasks/",
+        ProjectTaskSubtaskListCreateView.as_view(),
+        name="task-subtasks",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/subtasks/<int:subtask_id>/",
+        ProjectTaskSubtaskDetailView.as_view(),
+        name="task-subtask-detail",
     ),
 ]
