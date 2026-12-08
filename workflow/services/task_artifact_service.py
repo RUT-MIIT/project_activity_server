@@ -17,6 +17,8 @@ from workflow.constants import (
     ARTIFACT_MAX_FILE_SIZE_BYTES,
     ARTIFACT_TITLE_MAX_LENGTH,
     ARTIFACT_URL_MAX_LENGTH,
+    RECENT_ARTIFACTS_DEFAULT_LIMIT,
+    RECENT_ARTIFACTS_MAX_LIMIT,
 )
 from workflow.domain.exceptions import (
     WorkflowNotFoundError,
@@ -150,13 +152,12 @@ class ProjectTaskArtifactService:
         mime_type = (guessed_ct or raw_ct or "application/octet-stream")[:255]
         return base_name, mime_type, file_size
 
-    def list_team_artifacts(
+    def _get_accessible_team_semester_for_artifacts(
         self,
         *,
         actor: Any,
         team_semester_id: int,
-        artifact_type: str | None = None,
-    ) -> list[TeamArtifactDTO]:
+    ):
         team_semester = self.artifact_repo.get_team_semester_for_artifacts(
             team_semester_id
         )
@@ -168,15 +169,81 @@ class ProjectTaskArtifactService:
             raise WorkflowValidationError(
                 {"team_semester_id": "Команда ещё не записана на проект."}
             )
+        return team_semester
 
-        normalized_type: str | None = None
-        if artifact_type is not None:
-            stripped = artifact_type.strip()
-            if stripped:
-                normalized_type = self._normalize_type(stripped)
+    def _normalize_optional_type(self, artifact_type: Any) -> str | None:
+        if artifact_type is None:
+            return None
+        if not isinstance(artifact_type, str):
+            return self._normalize_type(artifact_type)
+        stripped = artifact_type.strip()
+        if not stripped:
+            return None
+        return self._normalize_type(stripped)
 
+    def _normalize_recent_limit(self, raw_limit: Any) -> int:
+        error_msg = (
+            f"Укажите целое число от 1 до {RECENT_ARTIFACTS_MAX_LIMIT}."
+        )
+        if raw_limit is None:
+            return RECENT_ARTIFACTS_DEFAULT_LIMIT
+        if isinstance(raw_limit, bool):
+            raise WorkflowValidationError({"limit": error_msg})
+        if isinstance(raw_limit, int):
+            limit = raw_limit
+        elif isinstance(raw_limit, str):
+            stripped = raw_limit.strip()
+            if not stripped:
+                return RECENT_ARTIFACTS_DEFAULT_LIMIT
+            try:
+                limit = int(stripped)
+            except ValueError as exc:
+                raise WorkflowValidationError({"limit": error_msg}) from exc
+        else:
+            raise WorkflowValidationError({"limit": error_msg})
+
+        if not (1 <= limit <= RECENT_ARTIFACTS_MAX_LIMIT):
+            raise WorkflowValidationError({"limit": error_msg})
+        return limit
+
+    def list_team_artifacts(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        artifact_type: str | None = None,
+    ) -> list[TeamArtifactDTO]:
+        team_semester = self._get_accessible_team_semester_for_artifacts(
+            actor=actor,
+            team_semester_id=team_semester_id,
+        )
+        normalized_type = self._normalize_optional_type(artifact_type)
         artifacts = self.artifact_repo.get_team_artifacts_queryset(
             team_semester.pk, artifact_type=normalized_type
+        )
+        return [
+            TeamArtifactDTO(artifact, team_semester_id=team_semester.pk)
+            for artifact in artifacts
+        ]
+
+    def list_recent_team_artifacts(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        limit: Any = None,
+        artifact_type: str | None = None,
+    ) -> list[TeamArtifactDTO]:
+        team_semester = self._get_accessible_team_semester_for_artifacts(
+            actor=actor,
+            team_semester_id=team_semester_id,
+        )
+        normalized_limit = self._normalize_recent_limit(limit)
+        normalized_type = self._normalize_optional_type(artifact_type)
+        artifacts = self.artifact_repo.get_recent_team_artifacts(
+            team_semester.pk,
+            limit=normalized_limit,
+            artifact_type=normalized_type,
         )
         return [
             TeamArtifactDTO(artifact, team_semester_id=team_semester.pk)

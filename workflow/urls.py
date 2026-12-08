@@ -15,6 +15,7 @@ from workflow.views import (
     ProjectTaskSubtaskListCreateView,
     ProjectTaskUpdateView,
     ProjectTeamArtifactListView,
+    ProjectTeamRecentArtifactListView,
     TaskStatusListView,
 )
 
@@ -63,6 +64,11 @@ urlpatterns = [
         "team-semesters/<int:team_semester_id>/artifacts/",
         ProjectTeamArtifactListView.as_view(),
         name="team-artifacts",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/artifacts/recent/",
+        ProjectTeamRecentArtifactListView.as_view(),
+        name="team-artifacts-recent",
     ),
     path(
         "team-semesters/<int:team_semester_id>/tasks/<int:task_id>/artifacts/",

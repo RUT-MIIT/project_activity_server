@@ -39,6 +39,19 @@ class WorkflowTaskArtifactRepository:
             queryset = queryset.filter(type=artifact_type)
         return queryset
 
+    def get_recent_team_artifacts(
+        self,
+        team_semester_id: int,
+        *,
+        limit: int,
+        artifact_type: str | None = None,
+    ) -> list[ProjectTaskArtifact]:
+        return list(
+            self.get_team_artifacts_queryset(
+                team_semester_id, artifact_type=artifact_type
+            )[:limit]
+        )
+
     def get_task_artifacts_queryset(
         self, task_id: int
     ) -> QuerySet[ProjectTaskArtifact]:

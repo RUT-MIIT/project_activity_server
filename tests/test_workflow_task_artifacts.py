@@ -1139,3 +1139,252 @@ def test_team_artifacts_openapi_schema():
         "id",
         "title",
     }
+
+
+def test_team_recent_artifacts_access_validation_and_limits(artifacts_case):
+    entry = artifacts_case["entry"]
+    other_entry = artifacts_case["other_entry"]
+    task = artifacts_case["task"]
+    required_task = artifacts_case["required_task"]
+    stage = task.stage
+    recent_url = reverse("workflow:team-artifacts-recent", args=[entry.pk])
+
+    client = APIClient()
+    assert client.get(recent_url).status_code == 401
+
+    for denied_key in (
+        "outsider",
+        "other_mentor",
+        "other_validator",
+        "dept_validator",
+    ):
+        client.force_authenticate(artifacts_case[denied_key])
+        assert client.get(recent_url).status_code == 403, denied_key
+
+    client.force_authenticate(artifacts_case["captain"])
+    assert (
+        client.get(reverse("workflow:team-artifacts-recent", args=[999999])).status_code
+        == 404
+    )
+    assert client.post(recent_url, {}, format="json").status_code == 405
+    assert client.delete(recent_url).status_code == 405
+
+    for allowed_key in (
+        "captain",
+        "author",
+        "teammate",
+        "mentor",
+        "validator",
+        "admin",
+        "cpds",
+    ):
+        client.force_authenticate(artifacts_case[allowed_key])
+        resp = client.get(recent_url)
+        assert resp.status_code == 200, allowed_key
+        assert resp.data == []
+
+    archived_task = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage,
+        status_id=5,
+        created_by=artifacts_case["captain"],
+        title="Архивная задача",
+        description="Описание",
+    )
+    other_task = ProjectTask.objects.create(
+        team_semester=other_entry,
+        stage=stage,
+        status_id=1,
+        created_by=artifacts_case["outsider"],
+        title="Чужая задача",
+        description="Описание",
+    )
+
+    # Чужой артефакт не должен попадать в выборку
+    client.force_authenticate(artifacts_case["outsider"])
+    assert (
+        client.post(
+            reverse("workflow:task-artifacts", args=[other_entry.pk, other_task.pk]),
+            {"type": "link", "title": "Чужой", "url": "https://example.com/other"},
+            format="json",
+        ).status_code
+        == 201
+    )
+
+    # Создаём 8 артефактов команды (обычные, обязательные, архивные, file и link)
+    created_ids: list[int] = []
+    authors = [
+        artifacts_case["author"],
+        artifacts_case["teammate"],
+        artifacts_case["captain"],
+    ]
+    tasks = [task, required_task, archived_task]
+    base_time = timezone.now() - timedelta(minutes=30)
+
+    for idx in range(8):
+        actor = authors[idx % len(authors)]
+        target_task = tasks[idx % len(tasks)]
+        client.force_authenticate(actor)
+        add_url = reverse("workflow:task-artifacts", args=[entry.pk, target_task.pk])
+        if idx % 2 == 0:
+            res = client.post(
+                add_url,
+                {
+                    "type": "link",
+                    "title": f"Ссылка {idx}",
+                    "url": f"https://example.com/item-{idx}",
+                },
+                format="json",
+            )
+        else:
+            res = client.post(
+                add_url,
+                {
+                    "type": "file",
+                    "title": f"Файл {idx}",
+                    "file": SimpleUploadedFile(
+                        f"file-{idx}.pdf", b"%PDF-1.4\npayload", "application/pdf"
+                    ),
+                },
+                format="multipart",
+            )
+        assert res.status_code == 201
+        art_id = res.data["id"]
+        created_ids.append(art_id)
+        ProjectTaskArtifact.objects.filter(pk=art_id).update(
+            created_at=base_time + timedelta(minutes=idx)
+        )
+
+    client.force_authenticate(artifacts_case["teammate"])
+
+    # По умолчанию возвращается 5 последних в порядке от новых к старым
+    default_resp = client.get(recent_url)
+    assert default_resp.status_code == 200
+    assert [item["id"] for item in default_resp.data] == list(reversed(created_ids[-5:]))
+
+    # Проверка полного формата TeamArtifactDTO и скачивания файлового URL (idx=7 -> file)
+    newest_file = default_resp.data[0]
+    assert newest_file["type"] == "file"
+    assert newest_file["title"] == "Файл 7"
+    assert newest_file["original_name"] == "file-7.pdf"
+    assert newest_file["mime_type"] == "application/pdf"
+    assert newest_file["size"] == len(b"%PDF-1.4\npayload")
+    assert set(newest_file["author"]) == {"id", "first_name", "last_name", "full_name"}
+    assert newest_file["task"] == {"id": tasks[7 % len(tasks)].pk, "title": tasks[7 % len(tasks)].title}
+    dl_resp = client.get(newest_file["url"])
+    assert dl_resp.status_code == 200
+    assert b"".join(dl_resp.streaming_content) == b"%PDF-1.4\npayload"
+
+    # Проверка ?limit=3, ?limit=20, ?limit=
+    assert [item["id"] for item in client.get(recent_url, {"limit": 3}).data] == list(
+        reversed(created_ids[-3:])
+    )
+    assert [item["id"] for item in client.get(recent_url, {"limit": 20}).data] == list(
+        reversed(created_ids)
+    )
+    assert len(client.get(recent_url, {"limit": ""}).data) == 5
+
+    # Проверка фильтра ?type=... до применения LIMIT
+    file_limited = client.get(recent_url, {"type": "file", "limit": 2})
+    assert file_limited.status_code == 200
+    assert [item["id"] for item in file_limited.data] == [created_ids[7], created_ids[5]]
+
+    link_limited = client.get(recent_url, {"type": "link", "limit": 2})
+    assert link_limited.status_code == 200
+    assert [item["id"] for item in link_limited.data] == [created_ids[6], created_ids[4]]
+
+    # Невалидные limit и type -> 400
+    for bad_limit in ("0", "-1", "21", "abc", "1.5"):
+        bad_res = client.get(recent_url, {"limit": bad_limit})
+        assert bad_res.status_code == 400, bad_limit
+        assert "limit" in bad_res.data
+
+    bad_type_res = client.get(recent_url, {"type": "invalid"})
+    assert bad_type_res.status_code == 400
+    assert "type" in bad_type_res.data
+
+    # Команда без проекта -> 400
+    entry.project_application = None
+    entry.save(update_fields=["project_application"])
+    no_proj_res = client.get(recent_url)
+    assert no_proj_res.status_code == 400
+    assert "team_semester_id" in no_proj_res.data
+
+
+def test_team_recent_artifacts_uses_sql_limit_no_n_plus_one_and_defers_description(
+    artifacts_case,
+):
+    entry = artifacts_case["entry"]
+    stage = artifacts_case["task"].stage
+    recent_url = reverse("workflow:team-artifacts-recent", args=[entry.pk])
+
+    for i in range(5):
+        ProjectTaskArtifact.objects.create(
+            task=artifacts_case["task"],
+            author=artifacts_case["author"],
+            type=ProjectTaskArtifact.Type.LINK,
+            title=f"Начальный {i}",
+            external_url=f"https://example.com/init-{i}",
+        )
+
+    client = APIClient()
+    client.force_authenticate(artifacts_case["teammate"])
+
+    with CaptureQueriesContext(connection) as small_ctx:
+        small_resp = client.get(recent_url)
+    assert small_resp.status_code == 200
+    assert len(small_resp.data) == 5
+
+    small_sql = [q["sql"] for q in small_ctx.captured_queries]
+    artifact_selects = [
+        sql
+        for sql in small_sql
+        if "workflow_projecttaskartifact" in sql and "SELECT" in sql.upper()
+    ]
+    assert len(artifact_selects) == 1
+    assert "LIMIT 5" in artifact_selects[0].upper()
+    assert '"workflow_projecttask"."description"' not in artifact_selects[0]
+
+    authors = [
+        artifacts_case["captain"],
+        artifacts_case["author"],
+        artifacts_case["teammate"],
+        artifacts_case["mentor"],
+    ]
+    for i in range(10):
+        extra_task = ProjectTask.objects.create(
+            team_semester=entry,
+            stage=stage,
+            status_id=(i % 5) + 1,
+            created_by=authors[i % len(authors)],
+            title=f"Доп. задача recent {i}",
+            description="Очень длинное описание " * 50,
+        )
+        ProjectTaskArtifact.objects.create(
+            task=extra_task,
+            author=authors[i % len(authors)],
+            type=ProjectTaskArtifact.Type.LINK,
+            title=f"Доп. артефакт {i}",
+            external_url=f"https://example.com/extra-{i}",
+        )
+
+    with CaptureQueriesContext(connection) as large_ctx:
+        large_resp = client.get(recent_url)
+    assert large_resp.status_code == 200
+    assert len(large_resp.data) == 5
+    assert len(large_ctx.captured_queries) == len(small_ctx.captured_queries)
+
+
+def test_team_recent_artifacts_openapi_schema():
+    schema = SchemaGenerator().get_schema(public=True)
+    recent_path = schema["paths"][
+        "/api/workflow/team-semesters/{team_semester_id}/artifacts/recent/"
+    ]
+    assert set(recent_path.keys()) == {"get"}
+    param_names = {param["name"] for param in recent_path["get"]["parameters"]}
+    assert {"limit", "type"} <= param_names
+    get_schema = recent_path["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert get_schema["type"] == "array"
+    assert get_schema["items"]["$ref"].endswith("/ProjectTeamArtifact")

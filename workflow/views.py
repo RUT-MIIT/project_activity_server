@@ -593,6 +593,42 @@ class ProjectTeamArtifactListView(GenericAPIView):
         return Response(payload, status=status.HTTP_200_OK)
 
 
+class ProjectTeamRecentArtifactListView(GenericAPIView):
+    serializer_class = type(_PROJECT_TEAM_ARTIFACT_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="limit",
+                type=OpenApiTypes.INT,
+                required=False,
+                description="Максимальное число последних артефактов (от 1 до 20, по умолчанию 5).",
+            ),
+            OpenApiParameter(
+                name="type",
+                type=OpenApiTypes.STR,
+                enum=ProjectTaskArtifact.Type.values,
+                required=False,
+                description="Фильтр по типу артефакта: file или link.",
+            ),
+        ],
+        responses={200: type(_PROJECT_TEAM_ARTIFACT_SCHEMA)(many=True)},
+    )
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            artifacts = ProjectTaskArtifactService().list_recent_team_artifacts(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                limit=request.query_params.get("limit"),
+                artifact_type=request.query_params.get("type"),
+            )
+
+        payload = [artifact.to_dict() for artifact in artifacts]
+        return Response(payload, status=status.HTTP_200_OK)
+
+
 class ProjectTaskArtifactListCreateView(GenericAPIView):
     serializer_class = ProjectTaskArtifactCreateSerializer
     parser_classes = [JSONParser, MultiPartParser, FormParser]
