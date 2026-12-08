@@ -45,6 +45,7 @@ from workflow.serializers import (
 from workflow.services.task_artifact_service import ProjectTaskArtifactService
 from workflow.services.task_board_service import ProjectTaskBoardService
 from workflow.services.task_comment_service import ProjectTaskCommentService
+from workflow.services.task_dashboard_service import ProjectTaskDashboardService
 from workflow.services.task_history_service import ProjectTaskHistoryService
 from workflow.services.task_service import ProjectTaskService
 from workflow.services.task_subtask_service import ProjectTaskSubtaskService
@@ -112,6 +113,88 @@ _PROJECT_BOARD_RESPONSE_SCHEMA = inline_serializer(
         ),
         "stages": type(_PROJECT_BOARD_STAGE_SCHEMA)(many=True),
         "out_of_set_tasks": type(_PROJECT_BOARD_TASK_SCHEMA)(many=True),
+    },
+)
+
+_PROJECT_DASHBOARD_SUBTASK_SCHEMA = inline_serializer(
+    name="ProjectDashboardSubtask",
+    fields={
+        "id": serializers.IntegerField(),
+        "text": serializers.CharField(),
+        "isCompleted": serializers.BooleanField(),
+        "completed_by": inline_serializer(
+            name="ProjectDashboardSubtaskCompletedBy",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "completed_at": serializers.DateTimeField(allow_null=True),
+        "can_toggle_completed": serializers.BooleanField(),
+    },
+)
+
+_PROJECT_DASHBOARD_TASK_SCHEMA = inline_serializer(
+    name="ProjectDashboardTask",
+    fields={
+        "id": serializers.IntegerField(),
+        "stage_id": serializers.IntegerField(),
+        "stage_title": serializers.CharField(),
+        "status_id": serializers.IntegerField(),
+        "created_by_id": serializers.IntegerField(allow_null=True),
+        "title": serializers.CharField(),
+        "start_date": serializers.DateField(allow_null=True),
+        "due_date": serializers.DateField(allow_null=True),
+        "isRequired": serializers.BooleanField(),
+        "assignee_ids": serializers.ListField(child=serializers.IntegerField()),
+        "activity_area_ids": serializers.ListField(child=serializers.IntegerField()),
+        "comments_count": serializers.IntegerField(),
+        "artifacts_count": serializers.IntegerField(),
+        "subtasks_count": serializers.IntegerField(),
+        "completed_subtasks_count": serializers.IntegerField(),
+        "subtasks": type(_PROJECT_DASHBOARD_SUBTASK_SCHEMA)(many=True),
+    },
+)
+
+_PROJECT_DASHBOARD_TEAM_PROGRESS_SCHEMA = inline_serializer(
+    name="ProjectDashboardTeamProgress",
+    fields={
+        "total_tasks": serializers.IntegerField(),
+        "completed_tasks": serializers.IntegerField(),
+        "progress_percent": serializers.IntegerField(),
+    },
+)
+
+_PROJECT_DASHBOARD_STAGE_PROGRESS_SCHEMA = inline_serializer(
+    name="ProjectDashboardStageProgress",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "position": serializers.IntegerField(),
+        "total_tasks": serializers.IntegerField(),
+        "completed_tasks": serializers.IntegerField(),
+        "progress_percent": serializers.IntegerField(),
+    },
+)
+
+_PROJECT_DASHBOARD_RESPONSE_SCHEMA = inline_serializer(
+    name="ProjectDashboard",
+    fields={
+        "team_semester_id": serializers.IntegerField(),
+        "stage_set": inline_serializer(
+            name="ProjectDashboardStageSet",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "title": serializers.CharField(),
+            },
+        ),
+        "my_tasks": type(_PROJECT_DASHBOARD_TASK_SCHEMA)(many=True),
+        "team_progress": _PROJECT_DASHBOARD_TEAM_PROGRESS_SCHEMA,
+        "stages_progress": type(_PROJECT_DASHBOARD_STAGE_PROGRESS_SCHEMA)(many=True),
     },
 )
 
@@ -256,6 +339,22 @@ class ProjectTaskBoardView(GenericAPIView):
             )
 
         return Response(board_dto.to_dict(), status=status.HTTP_200_OK)
+
+
+class ProjectTaskDashboardView(GenericAPIView):
+    serializer_class = type(_PROJECT_DASHBOARD_RESPONSE_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: _PROJECT_DASHBOARD_RESPONSE_SCHEMA})
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            dashboard_dto = ProjectTaskDashboardService().get_dashboard(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+            )
+
+        return Response(dashboard_dto.to_dict(), status=status.HTTP_200_OK)
 
 
 class ProjectTaskCreateView(GenericAPIView):

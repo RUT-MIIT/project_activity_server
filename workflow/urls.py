@@ -8,6 +8,7 @@ from workflow.views import (
     ProjectTaskCommentDetailView,
     ProjectTaskCommentListCreateView,
     ProjectTaskCreateView,
+    ProjectTaskDashboardView,
     ProjectTaskHistoryView,
     ProjectTaskMoveStageView,
     ProjectTaskSubtaskDetailView,
@@ -25,6 +26,11 @@ urlpatterns = [
         "team-semesters/<int:team_semester_id>/board/",
         ProjectTaskBoardView.as_view(),
         name="task-board",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/dashboard/",
+        ProjectTaskDashboardView.as_view(),
+        name="task-dashboard",
     ),
     path("team-semesters/<int:team_semester_id>/tasks/", ProjectTaskCreateView.as_view(), name="task-create"),
     path(
