@@ -25,12 +25,14 @@ from workflow.domain.exceptions import (
 )
 from workflow.domain.task_access import (
     can_add_project_task_artifact,
+    can_view_project_task,
     can_view_project_task_artifacts,
 )
 from workflow.domain.task_history import record_task_artifact_creation
 from workflow.dto.artifact import (
     ArtifactDownloadDTO,
     ProjectTaskArtifactDTO,
+    TeamArtifactDTO,
     build_artifact_url,
 )
 from workflow.models import ProjectTaskArtifact
@@ -147,6 +149,39 @@ class ProjectTaskArtifactService:
         guessed_ct, _ = mimetypes.guess_type(base_name)
         mime_type = (guessed_ct or raw_ct or "application/octet-stream")[:255]
         return base_name, mime_type, file_size
+
+    def list_team_artifacts(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        artifact_type: str | None = None,
+    ) -> list[TeamArtifactDTO]:
+        team_semester = self.artifact_repo.get_team_semester_for_artifacts(
+            team_semester_id
+        )
+        if team_semester is None:
+            raise WorkflowNotFoundError("Команда в семестре не найдена.")
+        if not can_view_project_task(actor, team_semester):
+            raise WorkflowPermissionError("Нет доступа к артефактам этой команды.")
+        if team_semester.project_application_id is None:
+            raise WorkflowValidationError(
+                {"team_semester_id": "Команда ещё не записана на проект."}
+            )
+
+        normalized_type: str | None = None
+        if artifact_type is not None:
+            stripped = artifact_type.strip()
+            if stripped:
+                normalized_type = self._normalize_type(stripped)
+
+        artifacts = self.artifact_repo.get_team_artifacts_queryset(
+            team_semester.pk, artifact_type=normalized_type
+        )
+        return [
+            TeamArtifactDTO(artifact, team_semester_id=team_semester.pk)
+            for artifact in artifacts
+        ]
 
     def list_artifacts(
         self,

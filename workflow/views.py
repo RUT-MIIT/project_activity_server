@@ -239,6 +239,36 @@ _PROJECT_TASK_ARTIFACT_SCHEMA = inline_serializer(
     },
 )
 
+_PROJECT_TEAM_ARTIFACT_SCHEMA = inline_serializer(
+    name="ProjectTeamArtifact",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "type": serializers.ChoiceField(choices=ProjectTaskArtifact.Type.values),
+        "url": serializers.CharField(),
+        "original_name": serializers.CharField(allow_null=True),
+        "mime_type": serializers.CharField(allow_null=True),
+        "size": serializers.IntegerField(allow_null=True),
+        "author": inline_serializer(
+            name="ProjectTeamArtifactAuthor",
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "task": inline_serializer(
+            name="ProjectTeamArtifactTask",
+            fields={
+                "id": serializers.IntegerField(),
+                "title": serializers.CharField(),
+            },
+        ),
+        "created_at": serializers.DateTimeField(),
+    },
+)
+
 _PROJECT_TASK_COMMENT_SCHEMA = inline_serializer(
     name="ProjectTaskComment",
     fields={
@@ -532,6 +562,35 @@ class ProjectTaskCommentDetailView(GenericAPIView):
             )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProjectTeamArtifactListView(GenericAPIView):
+    serializer_class = type(_PROJECT_TEAM_ARTIFACT_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="type",
+                type=OpenApiTypes.STR,
+                enum=ProjectTaskArtifact.Type.values,
+                required=False,
+                description="Фильтр по типу артефакта: file или link.",
+            )
+        ],
+        responses={200: type(_PROJECT_TEAM_ARTIFACT_SCHEMA)(many=True)},
+    )
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            artifacts = ProjectTaskArtifactService().list_team_artifacts(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                artifact_type=request.query_params.get("type"),
+            )
+
+        payload = [artifact.to_dict() for artifact in artifacts]
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class ProjectTaskArtifactListCreateView(GenericAPIView):

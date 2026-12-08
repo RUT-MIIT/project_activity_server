@@ -7,11 +7,37 @@ from typing import Any
 
 from django.db.models import QuerySet
 
+from teams.models import TeamSemester
 from workflow.models import ProjectTask, ProjectTaskArtifact
 
 
 class WorkflowTaskArtifactRepository:
     """ORM-операции над артефактами задач проекта."""
+
+    def get_team_semester_for_artifacts(
+        self, team_semester_id: int
+    ) -> TeamSemester | None:
+        return (
+            TeamSemester.objects.select_related("team__home_study_group")
+            .filter(pk=team_semester_id)
+            .first()
+        )
+
+    def get_team_artifacts_queryset(
+        self,
+        team_semester_id: int,
+        *,
+        artifact_type: str | None = None,
+    ) -> QuerySet[ProjectTaskArtifact]:
+        queryset = (
+            ProjectTaskArtifact.objects.select_related("author", "task")
+            .defer("task__description")
+            .filter(task__team_semester_id=team_semester_id)
+            .order_by("-created_at", "-id")
+        )
+        if artifact_type is not None:
+            queryset = queryset.filter(type=artifact_type)
+        return queryset
 
     def get_task_artifacts_queryset(
         self, task_id: int

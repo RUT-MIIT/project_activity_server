@@ -64,6 +64,44 @@ class ProjectTaskArtifactDTO:
         }
 
 
+class TeamArtifactDTO:
+    """DTO элемента сводного списка артефактов команды."""
+
+    def __init__(
+        self,
+        artifact: ProjectTaskArtifact,
+        *,
+        team_semester_id: int | None = None,
+    ) -> None:
+        self.id = artifact.pk
+        self.title = artifact.title
+        self.type = artifact.type
+        self.url = build_artifact_url(artifact, team_semester_id=team_semester_id)
+        self.original_name = artifact.original_name
+        self.mime_type = artifact.mime_type
+        self.size = artifact.file_size
+        self.author = serialize_workflow_author(artifact.author)
+        self.task = {
+            "id": artifact.task_id,
+            "title": artifact.task.title,
+        }
+        self.created_at = timezone.localtime(artifact.created_at).isoformat()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "type": self.type,
+            "url": self.url,
+            "original_name": self.original_name,
+            "mime_type": self.mime_type,
+            "size": self.size,
+            "author": self.author,
+            "task": self.task,
+            "created_at": self.created_at,
+        }
+
+
 @dataclass(frozen=True)
 class ArtifactDownloadDTO:
     """DTO потоковой выдачи файла артефакта."""
