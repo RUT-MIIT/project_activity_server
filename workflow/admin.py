@@ -1,13 +1,16 @@
 from django.contrib import admin
 from django.forms import BaseInlineFormSet, ModelForm
 
+from workflow.domain.event_rules import compute_event_status
 from workflow.models import (
     ActivityArea,
+    EventType,
     ProjectStage,
     ProjectStageSet,
     ProjectStageSetItem,
     RequiredProjectTaskTemplate,
     TaskStatus,
+    WorkflowEvent,
 )
 
 
@@ -104,3 +107,40 @@ class RequiredProjectTaskTemplateAdmin(admin.ModelAdmin):
     filter_horizontal = ("activity_areas",)
     autocomplete_fields = ("stage_set", "stage")
     ordering = ("stage_set", "stage", "position", "id")
+
+
+@admin.register(EventType)
+class EventTypeAdmin(admin.ModelAdmin):
+    list_display = ("title", "code", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("title", "code", "description")
+    filter_horizontal = ("allowed_creator_roles",)
+    ordering = ("title", "id")
+
+
+@admin.register(WorkflowEvent)
+class WorkflowEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "title",
+        "event_type",
+        "semester",
+        "date_type",
+        "computed_status",
+        "format",
+        "created_by",
+    )
+    list_filter = ("event_type", "semester", "format", "date_type", "is_cancelled")
+    search_fields = ("title", "location", "description")
+    filter_horizontal = ("study_groups", "team_semesters")
+    readonly_fields = (
+        "file_original_name",
+        "file_mime_type",
+        "file_size",
+        "created_at",
+        "updated_at",
+    )
+    ordering = ("-id",)
+
+    @admin.display(description="Статус")
+    def computed_status(self, obj: WorkflowEvent) -> str:
+        return WorkflowEvent.Status(compute_event_status(obj)).label

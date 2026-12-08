@@ -47,3 +47,18 @@ ARTIFACT_ALLOWED_EXTENSIONS = frozenset(
     }
 )
 ARTIFACT_INLINE_EXTENSIONS = frozenset({"pdf", "png", "jpg", "jpeg", "webp", "gif"})
+
+EVENT_TITLE_MAX_LENGTH = 255
+EVENT_LOCATION_MAX_LENGTH = 500
+EVENT_DESCRIPTION_MAX_LENGTH = 5000
+EVENT_FILE_TITLE_MAX_LENGTH = 255
+EVENT_MAX_FILE_SIZE_BYTES = ARTIFACT_MAX_FILE_SIZE_BYTES
+EVENT_ALLOWED_EXTENSIONS = ARTIFACT_ALLOWED_EXTENSIONS
+EVENT_INLINE_EXTENSIONS = ARTIFACT_INLINE_EXTENSIONS
+
+STARTER_EVENT_TYPES = (
+    ("checkpoint", "Контрольная точка", ""),
+    ("customer_meeting", "Встреча с заказчиком", ""),
+    ("pre_defense", "Предзащита", ""),
+    ("defense", "Защита проекта", ""),
+)

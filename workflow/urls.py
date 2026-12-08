@@ -2,6 +2,7 @@ from django.urls import path
 
 from workflow.views import (
     ActivityAreaListView,
+    EventTypeListView,
     ProjectTaskArtifactDownloadView,
     ProjectTaskArtifactListCreateView,
     ProjectTaskBoardView,
@@ -17,6 +18,10 @@ from workflow.views import (
     ProjectTeamArtifactListView,
     ProjectTeamRecentArtifactListView,
     TaskStatusListView,
+    TeamSemesterEventListView,
+    WorkflowEventDetailUpdateView,
+    WorkflowEventFileDownloadView,
+    WorkflowEventListCreateView,
 )
 
 app_name = "workflow"
@@ -24,6 +29,19 @@ app_name = "workflow"
 urlpatterns = [
     path("task-statuses/", TaskStatusListView.as_view(), name="task-statuses"),
     path("activity-areas/", ActivityAreaListView.as_view(), name="activity-areas"),
+    path("event-types/", EventTypeListView.as_view(), name="event-types"),
+    path("events/", WorkflowEventListCreateView.as_view(), name="events"),
+    path("events/<int:event_id>/", WorkflowEventDetailUpdateView.as_view(), name="event-detail"),
+    path(
+        "events/<int:event_id>/file/download/",
+        WorkflowEventFileDownloadView.as_view(),
+        name="event-file-download",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/events/",
+        TeamSemesterEventListView.as_view(),
+        name="team-events",
+    ),
     path(
         "team-semesters/<int:team_semester_id>/board/",
         ProjectTaskBoardView.as_view(),

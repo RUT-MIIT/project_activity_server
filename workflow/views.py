@@ -16,6 +16,10 @@ from workflow.domain.exceptions import (
     WorkflowPermissionError,
     WorkflowValidationError,
 )
+from workflow.dto.event import (
+    CreateWorkflowEventInputDTO,
+    UpdateWorkflowEventInputDTO,
+)
 from workflow.dto.subtask import (
     CreateProjectTaskSubtaskInputDTO,
     UpdateProjectTaskSubtaskInputDTO,
@@ -30,6 +34,7 @@ from workflow.models import (
     ProjectTaskArtifact,
     ProjectTaskEvent,
     TaskStatus,
+    WorkflowEvent,
 )
 from workflow.serializers import (
     ActivityAreaSerializer,
@@ -41,7 +46,10 @@ from workflow.serializers import (
     ProjectTaskSubtaskUpdateSerializer,
     ProjectTaskUpdateSerializer,
     TaskStatusSerializer,
+    WorkflowEventCreateSerializer,
+    WorkflowEventUpdateSerializer,
 )
+from workflow.services.event_service import WorkflowEventService
 from workflow.services.task_artifact_service import ProjectTaskArtifactService
 from workflow.services.task_board_service import ProjectTaskBoardService
 from workflow.services.task_comment_service import ProjectTaskCommentService
@@ -134,6 +142,111 @@ _PROJECT_DASHBOARD_SUBTASK_SCHEMA = inline_serializer(
         ),
         "completed_at": serializers.DateTimeField(allow_null=True),
         "can_toggle_completed": serializers.BooleanField(),
+    },
+)
+
+_EVENT_TYPE_SCHEMA = inline_serializer(
+    name="WorkflowEventType",
+    fields={
+        "id": serializers.IntegerField(),
+        "code": serializers.CharField(),
+        "title": serializers.CharField(),
+        "description": serializers.CharField(),
+        "can_create": serializers.BooleanField(),
+    },
+)
+
+_WORKFLOW_EVENT_TYPE_REF_SCHEMA = inline_serializer(
+    name="WorkflowEventTypeRef",
+    fields={
+        "id": serializers.IntegerField(),
+        "code": serializers.CharField(),
+        "title": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_EVENT_LIST_ITEM_SCHEMA = inline_serializer(
+    name="WorkflowEventListItem",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "event_type": _WORKFLOW_EVENT_TYPE_REF_SCHEMA,
+        "status": serializers.ChoiceField(choices=WorkflowEvent.Status.values),
+        "date_type": serializers.ChoiceField(choices=WorkflowEvent.DateType.values),
+        "starts_at": serializers.DateTimeField(allow_null=True),
+        "start_date": serializers.DateField(allow_null=True),
+        "end_date": serializers.DateField(allow_null=True),
+    },
+)
+
+_WORKFLOW_EVENT_FILE_SCHEMA = inline_serializer(
+    name="WorkflowEventFile",
+    allow_null=True,
+    fields={
+        "title": serializers.CharField(),
+        "url": serializers.CharField(),
+        "original_name": serializers.CharField(allow_null=True),
+        "mime_type": serializers.CharField(allow_null=True),
+        "size": serializers.IntegerField(allow_null=True),
+    },
+)
+
+_WORKFLOW_EVENT_TARGET_STUDY_GROUP_SCHEMA = inline_serializer(
+    name="WorkflowEventTargetStudyGroup",
+    fields={
+        "id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_EVENT_TARGET_TEAM_SEMESTER_SCHEMA = inline_serializer(
+    name="WorkflowEventTargetTeamSemester",
+    fields={
+        "id": serializers.IntegerField(),
+        "team_id": serializers.IntegerField(),
+        "team_name": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_EVENT_DETAIL_SCHEMA = inline_serializer(
+    name="WorkflowEventDetail",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "event_type": _WORKFLOW_EVENT_TYPE_REF_SCHEMA,
+        "status": serializers.ChoiceField(choices=WorkflowEvent.Status.values),
+        "date_type": serializers.ChoiceField(choices=WorkflowEvent.DateType.values),
+        "starts_at": serializers.DateTimeField(allow_null=True),
+        "start_date": serializers.DateField(allow_null=True),
+        "end_date": serializers.DateField(allow_null=True),
+        "format": serializers.ChoiceField(choices=WorkflowEvent.Format.values),
+        "location": serializers.CharField(),
+        "description": serializers.CharField(),
+        "semester_id": serializers.IntegerField(),
+        "file": _WORKFLOW_EVENT_FILE_SCHEMA,
+        "targets": inline_serializer(
+            name="WorkflowEventTargets",
+            fields={
+                "study_groups": type(_WORKFLOW_EVENT_TARGET_STUDY_GROUP_SCHEMA)(
+                    many=True
+                ),
+                "team_semesters": type(_WORKFLOW_EVENT_TARGET_TEAM_SEMESTER_SCHEMA)(
+                    many=True
+                ),
+            },
+        ),
+        "created_by": inline_serializer(
+            name="WorkflowEventAuthor",
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "created_at": serializers.DateTimeField(),
+        "updated_at": serializers.DateTimeField(),
+        "can_edit": serializers.BooleanField(),
     },
 )
 
@@ -326,6 +439,111 @@ _PROJECT_TASK_SUBTASK_SCHEMA = inline_serializer(
         "can_edit": serializers.BooleanField(),
         "can_delete": serializers.BooleanField(),
         "can_toggle_completed": serializers.BooleanField(),
+    },
+)
+
+_EVENT_TYPE_SCHEMA = inline_serializer(
+    name="WorkflowEventType",
+    fields={
+        "id": serializers.IntegerField(),
+        "code": serializers.CharField(),
+        "title": serializers.CharField(),
+        "description": serializers.CharField(),
+        "can_create": serializers.BooleanField(),
+    },
+)
+
+_WORKFLOW_EVENT_TYPE_REF_SCHEMA = inline_serializer(
+    name="WorkflowEventTypeRef",
+    fields={
+        "id": serializers.IntegerField(),
+        "code": serializers.CharField(),
+        "title": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_EVENT_LIST_ITEM_SCHEMA = inline_serializer(
+    name="WorkflowEventListItem",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "event_type": _WORKFLOW_EVENT_TYPE_REF_SCHEMA,
+        "status": serializers.ChoiceField(choices=WorkflowEvent.Status.values),
+        "date_type": serializers.ChoiceField(choices=WorkflowEvent.DateType.values),
+        "starts_at": serializers.DateTimeField(allow_null=True),
+        "start_date": serializers.DateField(allow_null=True),
+        "end_date": serializers.DateField(allow_null=True),
+    },
+)
+
+_WORKFLOW_EVENT_FILE_SCHEMA = inline_serializer(
+    name="WorkflowEventFile",
+    allow_null=True,
+    fields={
+        "title": serializers.CharField(),
+        "url": serializers.CharField(),
+        "original_name": serializers.CharField(allow_null=True),
+        "mime_type": serializers.CharField(allow_null=True),
+        "size": serializers.IntegerField(allow_null=True),
+    },
+)
+
+_WORKFLOW_EVENT_TARGET_STUDY_GROUP_SCHEMA = inline_serializer(
+    name="WorkflowEventTargetStudyGroup",
+    fields={
+        "id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_EVENT_TARGET_TEAM_SEMESTER_SCHEMA = inline_serializer(
+    name="WorkflowEventTargetTeamSemester",
+    fields={
+        "id": serializers.IntegerField(),
+        "team_id": serializers.IntegerField(),
+        "team_name": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_EVENT_DETAIL_SCHEMA = inline_serializer(
+    name="WorkflowEventDetail",
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(),
+        "event_type": _WORKFLOW_EVENT_TYPE_REF_SCHEMA,
+        "status": serializers.ChoiceField(choices=WorkflowEvent.Status.values),
+        "date_type": serializers.ChoiceField(choices=WorkflowEvent.DateType.values),
+        "starts_at": serializers.DateTimeField(allow_null=True),
+        "start_date": serializers.DateField(allow_null=True),
+        "end_date": serializers.DateField(allow_null=True),
+        "format": serializers.ChoiceField(choices=WorkflowEvent.Format.values),
+        "location": serializers.CharField(),
+        "description": serializers.CharField(),
+        "semester_id": serializers.IntegerField(),
+        "file": _WORKFLOW_EVENT_FILE_SCHEMA,
+        "targets": inline_serializer(
+            name="WorkflowEventTargets",
+            fields={
+                "study_groups": type(_WORKFLOW_EVENT_TARGET_STUDY_GROUP_SCHEMA)(
+                    many=True
+                ),
+                "team_semesters": type(_WORKFLOW_EVENT_TARGET_TEAM_SEMESTER_SCHEMA)(
+                    many=True
+                ),
+            },
+        ),
+        "created_by": inline_serializer(
+            name="WorkflowEventAuthor",
+            fields={
+                "id": serializers.IntegerField(),
+                "first_name": serializers.CharField(),
+                "last_name": serializers.CharField(),
+                "full_name": serializers.CharField(),
+            },
+        ),
+        "created_at": serializers.DateTimeField(),
+        "updated_at": serializers.DateTimeField(),
+        "can_edit": serializers.BooleanField(),
     },
 )
 
@@ -788,3 +1006,254 @@ class ProjectTaskSubtaskDetailView(GenericAPIView):
             )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class EventTypeListView(GenericAPIView):
+    serializer_class = type(_EVENT_TYPE_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="creatable",
+                type=OpenApiTypes.BOOL,
+                required=False,
+                description=(
+                    "Если передано 1 или true — вернуть только типы мероприятий, "
+                    "которые текущий пользователь может создавать."
+                ),
+            )
+        ],
+        responses={200: type(_EVENT_TYPE_SCHEMA)(many=True)},
+    )
+    def get(self, request):
+        creatable_raw = (request.query_params.get("creatable") or "").strip().lower()
+        creatable_only = creatable_raw in {"1", "true"}
+        with _map_domain_errors():
+            items = WorkflowEventService().list_event_types(
+                actor=request.user,
+                creatable_only=creatable_only,
+            )
+        return Response([item.to_dict() for item in items], status=status.HTTP_200_OK)
+
+
+class TeamSemesterEventListView(GenericAPIView):
+    serializer_class = type(_WORKFLOW_EVENT_LIST_ITEM_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="status",
+                type=OpenApiTypes.STR,
+                enum=WorkflowEvent.Status.values,
+                required=False,
+                description="Фильтр по вычисленному статусу: planned, cancelled, completed.",
+            ),
+            OpenApiParameter(
+                name="event_type_id",
+                type=OpenApiTypes.INT,
+                required=False,
+                description="Фильтр по ID типа мероприятия.",
+            ),
+            OpenApiParameter(
+                name="date_from",
+                type=OpenApiTypes.DATE,
+                required=False,
+                description="Нижняя граница периода выборки (YYYY-MM-DD).",
+            ),
+            OpenApiParameter(
+                name="date_to",
+                type=OpenApiTypes.DATE,
+                required=False,
+                description="Верхняя граница периода выборки (YYYY-MM-DD).",
+            ),
+        ],
+        responses={200: type(_WORKFLOW_EVENT_LIST_ITEM_SCHEMA)(many=True)},
+    )
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            events = WorkflowEventService().list_team_events(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                status=request.query_params.get("status"),
+                event_type_id=request.query_params.get("event_type_id"),
+                date_from=request.query_params.get("date_from"),
+                date_to=request.query_params.get("date_to"),
+            )
+        return Response([item.to_dict() for item in events], status=status.HTTP_200_OK)
+
+
+class WorkflowEventListCreateView(GenericAPIView):
+    serializer_class = WorkflowEventCreateSerializer
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="semester_id",
+                type=OpenApiTypes.STR,
+                required=False,
+                description="ID семестра, 'actual' или 'next'.",
+            ),
+            OpenApiParameter(
+                name="institute_code",
+                type=OpenApiTypes.STR,
+                required=False,
+                description="Код института (для admin/cpds или проверки скоупа validator).",
+            ),
+            OpenApiParameter(
+                name="study_group_id",
+                type=OpenApiTypes.INT,
+                required=False,
+                description="Фильтр по ID учебной группы.",
+            ),
+            OpenApiParameter(
+                name="team_semester_id",
+                type=OpenApiTypes.INT,
+                required=False,
+                description="Фильтр по ID команды в семестре.",
+            ),
+            OpenApiParameter(
+                name="event_type_id",
+                type=OpenApiTypes.INT,
+                required=False,
+                description="Фильтр по ID типа мероприятия.",
+            ),
+            OpenApiParameter(
+                name="status",
+                type=OpenApiTypes.STR,
+                enum=WorkflowEvent.Status.values,
+                required=False,
+                description="Фильтр по вычисленному статусу: planned, cancelled, completed.",
+            ),
+            OpenApiParameter(
+                name="date_from",
+                type=OpenApiTypes.DATE,
+                required=False,
+                description="Нижняя граница периода выборки (YYYY-MM-DD).",
+            ),
+            OpenApiParameter(
+                name="date_to",
+                type=OpenApiTypes.DATE,
+                required=False,
+                description="Верхняя граница периода выборки (YYYY-MM-DD).",
+            ),
+        ],
+        responses={200: type(_WORKFLOW_EVENT_LIST_ITEM_SCHEMA)(many=True)},
+    )
+    def get(self, request):
+        with _map_domain_errors():
+            events = WorkflowEventService().list_manageable_events(
+                actor=request.user,
+                semester_id_raw=request.query_params.get("semester_id"),
+                institute_code=request.query_params.get("institute_code"),
+                study_group_id=request.query_params.get("study_group_id"),
+                team_semester_id=request.query_params.get("team_semester_id"),
+                event_type_id=request.query_params.get("event_type_id"),
+                status=request.query_params.get("status"),
+                date_from=request.query_params.get("date_from"),
+                date_to=request.query_params.get("date_to"),
+            )
+        return Response([item.to_dict() for item in events], status=status.HTTP_200_OK)
+
+    @extend_schema(
+        request={
+            "application/json": WorkflowEventCreateSerializer,
+            "multipart/form-data": WorkflowEventCreateSerializer,
+        },
+        responses={201: _WORKFLOW_EVENT_DETAIL_SCHEMA},
+    )
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dto = CreateWorkflowEventInputDTO.from_validated_data(
+            serializer.validated_data
+        )
+
+        with _map_domain_errors():
+            event_dto = WorkflowEventService().create_event(
+                actor=request.user,
+                data=dto,
+            )
+        return Response(event_dto.to_dict(), status=status.HTTP_201_CREATED)
+
+
+class WorkflowEventDetailUpdateView(GenericAPIView):
+    serializer_class = WorkflowEventUpdateSerializer
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: _WORKFLOW_EVENT_DETAIL_SCHEMA})
+    def get(self, request, event_id):
+        with _map_domain_errors():
+            event_dto = WorkflowEventService().get_event_detail(
+                actor=request.user,
+                event_id=event_id,
+            )
+        return Response(event_dto.to_dict(), status=status.HTTP_200_OK)
+
+    @extend_schema(
+        request={
+            "application/json": WorkflowEventUpdateSerializer,
+            "multipart/form-data": WorkflowEventUpdateSerializer,
+        },
+        responses={200: _WORKFLOW_EVENT_DETAIL_SCHEMA},
+    )
+    def patch(self, request, event_id):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        dto = UpdateWorkflowEventInputDTO.from_validated_data(
+            serializer.validated_data
+        )
+
+        with _map_domain_errors():
+            event_dto = WorkflowEventService().update_event(
+                actor=request.user,
+                event_id=event_id,
+                data=dto,
+            )
+        return Response(event_dto.to_dict(), status=status.HTTP_200_OK)
+
+
+class WorkflowEventFileDownloadView(GenericAPIView):
+    serializer_class = type(_WORKFLOW_EVENT_DETAIL_SCHEMA)
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="inline",
+                type=OpenApiTypes.BOOL,
+                required=False,
+                description=(
+                    "Если передано 1 или true — отдавать безопасные PDF и растровые "
+                    "изображения с Content-Disposition: inline."
+                ),
+            )
+        ],
+        responses={200: OpenApiTypes.BINARY},
+    )
+    def get(self, request, event_id):
+        inline_raw = (request.query_params.get("inline") or "").strip().lower()
+        inline = inline_raw in {"1", "true"}
+
+        with _map_domain_errors():
+            download = WorkflowEventService().open_event_file(
+                actor=request.user,
+                event_id=event_id,
+                inline=inline,
+            )
+
+        response = FileResponse(
+            download.file_handle,
+            as_attachment=download.as_attachment,
+            filename=download.filename,
+            content_type=download.content_type,
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

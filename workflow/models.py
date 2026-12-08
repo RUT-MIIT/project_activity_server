@@ -286,3 +286,172 @@ class ProjectTaskEvent(models.Model):
     class Meta:
         ordering = ["-id"]
         indexes = [models.Index(fields=["task", "-id"], name="workflow_task_event_order")]
+
+
+class EventType(models.Model):
+    """Справочник типов мероприятий проектной деятельности."""
+
+    code = models.SlugField("Код", max_length=64, unique=True)
+    title = models.CharField("Название", max_length=200)
+    description = models.TextField("Описание", blank=True, default="")
+    is_active = models.BooleanField("Активен", default=True)
+    allowed_creator_roles = models.ManyToManyField(
+        "accounts.Role",
+        related_name="creatable_workflow_event_types",
+        blank=True,
+        verbose_name="Роли с правом создания",
+    )
+
+    class Meta:
+        verbose_name = "Тип мероприятия"
+        verbose_name_plural = "Типы мероприятий"
+        ordering = ["title", "id"]
+
+    def __str__(self) -> str:
+        return self.title
+
+
+def workflow_event_file_upload_to(instance: "WorkflowEvent", filename: str) -> str:
+    """Формирует безопасный S3-совместимый ключ без пользовательских символов."""
+    base_name = posixpath.basename(filename.replace("\\", "/"))
+    _, raw_ext = posixpath.splitext(base_name)
+    ext = raw_ext.lower()
+    return f"workflow/event_files/sem_{instance.semester_id}/{uuid.uuid4().hex}{ext}"
+
+
+class WorkflowEvent(models.Model):
+    """Мероприятие в календаре проектной деятельности."""
+
+    class Format(models.TextChoices):
+        OFFLINE = "offline", "Очно"
+        ONLINE = "online", "Онлайн"
+
+    class DateType(models.TextChoices):
+        DATETIME = "datetime", "Дата и время"
+        DATE_RANGE = "date_range", "Период"
+
+    class Status(models.TextChoices):
+        PLANNED = "planned", "Запланировано"
+        CANCELLED = "cancelled", "Отменено"
+        COMPLETED = "completed", "Завершено"
+
+    title = models.CharField("Название", max_length=255)
+    event_type = models.ForeignKey(
+        EventType,
+        on_delete=models.PROTECT,
+        related_name="events",
+        verbose_name="Тип мероприятия",
+    )
+    semester = models.ForeignKey(
+        "accounts.Semester",
+        on_delete=models.PROTECT,
+        related_name="workflow_events",
+        verbose_name="Семестр",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_workflow_events",
+        verbose_name="Создатель",
+    )
+    is_cancelled = models.BooleanField("Отменено", default=False)
+    format = models.CharField(
+        "Формат проведения",
+        max_length=16,
+        choices=Format.choices,
+    )
+    location = models.CharField(
+        "Место проведения",
+        max_length=500,
+        blank=True,
+        default="",
+    )
+    description = models.TextField("Описание", blank=True, default="")
+    date_type = models.CharField(
+        "Тип даты",
+        max_length=16,
+        choices=DateType.choices,
+    )
+    starts_at = models.DateTimeField("Дата и время начала", null=True, blank=True)
+    start_date = models.DateField("Дата начала периода", null=True, blank=True)
+    end_date = models.DateField("Дата окончания периода", null=True, blank=True)
+    file = models.FileField(
+        "Файл",
+        upload_to=workflow_event_file_upload_to,
+        max_length=500,
+        null=True,
+        blank=True,
+    )
+    file_title = models.CharField(
+        "Название файла",
+        max_length=255,
+        blank=True,
+        default="",
+    )
+    file_original_name = models.CharField(max_length=255, null=True, blank=True)
+    file_mime_type = models.CharField(max_length=255, null=True, blank=True)
+    file_size = models.PositiveBigIntegerField(null=True, blank=True)
+    team_semesters = models.ManyToManyField(
+        "teams.TeamSemester",
+        related_name="workflow_events",
+        blank=True,
+        verbose_name="Команды в семестре",
+    )
+    study_groups = models.ManyToManyField(
+        "teams.StudyGroup",
+        related_name="workflow_events",
+        blank=True,
+        verbose_name="Учебные группы",
+    )
+    created_at = models.DateTimeField("Создано", auto_now_add=True)
+    updated_at = models.DateTimeField("Обновлено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Мероприятие"
+        verbose_name_plural = "Мероприятия"
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        date_type="datetime",
+                        starts_at__isnull=False,
+                        start_date__isnull=True,
+                        end_date__isnull=True,
+                    )
+                    | models.Q(
+                        date_type="date_range",
+                        starts_at__isnull=True,
+                        start_date__isnull=False,
+                        end_date__isnull=False,
+                        end_date__gte=models.F("start_date"),
+                    )
+                ),
+                name="workflow_event_valid_date_fields",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["semester", "starts_at"], name="wf_event_sem_starts_at"),
+            models.Index(fields=["semester", "start_date"], name="wf_event_sem_start_dt"),
+            models.Index(fields=["semester", "is_cancelled"], name="wf_event_sem_cancel"),
+        ]
+
+    def clean(self) -> None:
+        errors: dict[str, str] = {}
+        if self.date_type == self.DateType.DATETIME:
+            if self.starts_at is None:
+                errors["starts_at"] = "Для типа даты 'datetime' необходимо указать starts_at."
+            if self.start_date is not None or self.end_date is not None:
+                errors["date_type"] = "Для типа даты 'datetime' поля start_date и end_date должны быть пустыми."
+        elif self.date_type == self.DateType.DATE_RANGE:
+            if self.starts_at is not None:
+                errors["starts_at"] = "Для типа даты 'date_range' поле starts_at должно быть пустым."
+            if self.start_date is None or self.end_date is None:
+                errors["date_type"] = "Для типа даты 'date_range' необходимо указать start_date и end_date."
+            elif self.end_date < self.start_date:
+                errors["end_date"] = "Дата окончания периода должна быть не раньше даты начала."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self) -> str:
+        return self.title
