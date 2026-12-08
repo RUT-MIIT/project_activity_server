@@ -158,13 +158,14 @@ def test_api_creates_task_without_dates_and_allows_mentor(api_case, participatio
         ({"status_id": 3}, "status_id"),
         ({"status_id": 4}, "status_id"),
         ({"status_id": 5}, "status_id"),
+        ({"status_id": 6}, "status_id"),
         ({"status_id": 2}, "assignee_ids"),
         ({"assignee_ids": [999999]}, "assignee_ids"),
     ],
 )
 def test_api_rejects_invalid_card_without_saving(api_case, participation, changes, field):
     client, url, payload = api_case
-    if changes.get("status_id") in (3, 4):
+    if changes.get("status_id") in (3, 4, 5):
         changes = {**changes, "assignee_ids": [participation.captain_id]}
     response = client.post(url, {**payload, **changes}, format="json")
     assert response.status_code == 400

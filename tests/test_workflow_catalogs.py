@@ -42,6 +42,7 @@ def test_catalogs_after_initial_import(django_user_model):
         {"id": 2, "code": "В работе"},
         {"id": 3, "code": "На проверке"},
         {"id": 4, "code": "Выполнено"},
+        {"id": 5, "code": "В архиве"},
     ]
     response = client.get(areas_url)
     assert response.status_code == 200
@@ -165,8 +166,21 @@ def test_import_statuses_updates_existing_and_pd47_migration_remaps():
     assert t_work.status_id == 2
     assert t_plan.status_id == 1
 
-    # Повторный вызов и import_workflow_task_statuses не ломают новые статусы
+    # Повторный вызов не ломает 4 статуса, а import_workflow_task_statuses добавляет 5 («В архиве»)
     migration_mod.update_task_statuses_pd47(apps, None)
+    assert list(TaskStatus.objects.order_by("id").values_list("id", "code")) == [
+        (1, "Запланирована"),
+        (2, "В работе"),
+        (3, "На проверке"),
+        (4, "Выполнено"),
+    ]
     call_command("import_workflow_task_statuses")
+    assert list(TaskStatus.objects.order_by("id").values_list("id", "code")) == [
+        (1, "Запланирована"),
+        (2, "В работе"),
+        (3, "На проверке"),
+        (4, "Выполнено"),
+        (5, "В архиве"),
+    ]
     t_done.refresh_from_db()
     assert t_done.status_id == 4

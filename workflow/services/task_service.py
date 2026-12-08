@@ -8,7 +8,11 @@ from typing import Any
 from django.db import transaction
 
 from teams.models import TeamSemester
-from workflow.constants import CREATE_ALLOWED_STATUS_IDS, PLANNED_STATUS_ID
+from workflow.constants import (
+    ARCHIVED_STATUS_ID,
+    CREATE_ALLOWED_STATUS_IDS,
+    NO_ASSIGNEE_ALLOWED_STATUS_IDS,
+)
 from workflow.domain.exceptions import (
     WorkflowNotFoundError,
     WorkflowPermissionError,
@@ -86,7 +90,7 @@ class ProjectTaskService:
     def _validate_status_requires_assignee(
         self, status_id: int, assignee_ids: set[int]
     ) -> None:
-        if not assignee_ids and status_id != PLANNED_STATUS_ID:
+        if not assignee_ids and status_id not in NO_ASSIGNEE_ALLOWED_STATUS_IDS:
             raise WorkflowValidationError(
                 {"assignee_ids": "Для этого статуса нужен исполнитель."}
             )
@@ -137,6 +141,10 @@ class ProjectTaskService:
 
         if "status_id" in effective_fields:
             assert data.status_id is not None
+            if task.is_required and data.status_id == ARCHIVED_STATUS_ID:
+                raise WorkflowValidationError(
+                    {"status_id": "Обязательную задачу нельзя перевести в архив."}
+                )
             self._validate_status(data.status_id)
 
         if "activity_area_ids" in effective_fields:

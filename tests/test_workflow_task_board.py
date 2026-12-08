@@ -390,7 +390,7 @@ def test_board_sorting_archived_badges_and_out_of_set_tasks(board_case):
     archived_task = ProjectTask.objects.create(
         team_semester=entry,
         stage=stage1,
-        status_id=4,
+        status_id=5,
         created_by=board_case["captain"],
         title="Архивная задача",
         description="В архиве",
@@ -437,7 +437,7 @@ def test_board_sorting_archived_badges_and_out_of_set_tasks(board_case):
     assert "description" not in regular_payload
 
     assert stage1_tasks[2]["id"] == archived_task.pk
-    assert stage1_tasks[2]["status_id"] == 4
+    assert stage1_tasks[2]["status_id"] == 5
 
     assert [t["id"] for t in resp.data["out_of_set_tasks"]] == [out_of_set_task.pk]
 
@@ -682,7 +682,7 @@ def test_board_has_no_n_plus_one_and_does_not_fetch_description(board_case):
         task = ProjectTask.objects.create(
             team_semester=entry,
             stage=all_stages[i % len(all_stages)],
-            status_id=(i % 4) + 1,
+            status_id=(i % 5) + 1,
             created_by=board_case["captain"],
             title=f"Доп. обычная {i}",
             description="Очень длинное описание " * 50,

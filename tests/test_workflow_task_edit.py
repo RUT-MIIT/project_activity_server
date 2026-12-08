@@ -305,9 +305,17 @@ def test_api_status_transitions_by_role_and_forbids_delete(edit_case):
 
     client = APIClient()
 
-    # Капитан переводит 1 -> 2 -> 3 и не может поставить 4 («Выполнено»)
+    # Капитан переводит между 1, 2, 3 и 5 («В архиве»), но не может поставить 4 («Выполнено»)
     client.force_authenticate(edit_case["captain"])
     assert client.patch(url, {"status_id": 2}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 3}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 5}, format="json").status_code == 200
+    assert client.patch(url, {"title": "Уточнение в архиве"}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 4}, format="json").status_code == 403
+    assert client.patch(url, {"status_id": 1}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 5}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 2}, format="json").status_code == 200
+    assert client.patch(url, {"status_id": 5}, format="json").status_code == 200
     assert client.patch(url, {"status_id": 3}, format="json").status_code == 200
     assert client.patch(url, {"status_id": 4}, format="json").status_code == 403
     task.refresh_from_db()
@@ -317,15 +325,18 @@ def test_api_status_transitions_by_role_and_forbids_delete(edit_case):
     client.force_authenticate(edit_case["mentor"])
     assert client.patch(url, {"status_id": 4}, format="json").status_code == 200
 
-    # Капитан не может снять статус 4 («Выполнено»), но может редактировать другие поля
+    # Капитан не может снять статус 4 («Выполнено») или перевести 4 -> 5, но может редактировать другие поля
     client.force_authenticate(edit_case["captain"])
     assert client.patch(url, {"status_id": 2}, format="json").status_code == 403
+    assert client.patch(url, {"status_id": 5}, format="json").status_code == 403
     assert client.patch(url, {"title": "Уточнение", "status_id": 4}, format="json").status_code == 200
 
-    # Наставник, admin и cpds могут возвращать задачу с 4 на доработку
+    # Наставник, admin и cpds могут возвращать задачу с 4 на доработку и переводить 4 <-> 5
     for role_user in (edit_case["mentor"], edit_case["admin"], edit_case["cpds"]):
         client.force_authenticate(role_user)
         assert client.patch(url, {"status_id": 2}, format="json").status_code == 200
+        assert client.patch(url, {"status_id": 4}, format="json").status_code == 200
+        assert client.patch(url, {"status_id": 5}, format="json").status_code == 200
         assert client.patch(url, {"status_id": 4}, format="json").status_code == 200
 
     # Удаление карточки через API не предусмотрено
@@ -399,6 +410,49 @@ def test_api_forbids_non_planned_status_without_assignees(edit_case, status_id):
     assert list(task.assignees.values_list("pk", flat=True)) == [edit_case["captain"].pk]
 
 
+def test_api_allows_archived_status_without_assignees(edit_case):
+    entry = edit_case["entry"]
+    task = edit_case["task"]
+    url = reverse("workflow:task-update", args=[entry.pk, task.pk])
+
+    client = APIClient()
+    client.force_authenticate(edit_case["captain"])
+
+    # Задача без исполнителей может переводиться между «Запланирована» (1) и «В архиве» (5)
+    assert (
+        client.patch(url, {"status_id": 1, "assignee_ids": []}, format="json").status_code
+        == 200
+    )
+    archive_res = client.patch(url, {"status_id": 5}, format="json")
+    assert archive_res.status_code == 200
+    assert archive_res.data["status_id"] == 5
+    assert archive_res.data["assignee_ids"] == []
+
+    # Из архива без исполнителей нельзя перейти в 2/3/4, но можно вернуть в 1
+    client.force_authenticate(edit_case["mentor"])
+    for status_id in (2, 3, 4):
+        err_res = client.patch(url, {"status_id": status_id}, format="json")
+        assert err_res.status_code == 400
+        assert "assignee_ids" in err_res.data
+
+    client.force_authenticate(edit_case["captain"])
+    assert client.patch(url, {"status_id": 1}, format="json").status_code == 200
+
+    # Для задачи в архиве можно полностью очистить список исполнителей
+    assert (
+        client.patch(
+            url,
+            {"status_id": 5, "assignee_ids": [edit_case["captain"].pk]},
+            format="json",
+        ).status_code
+        == 200
+    )
+    clear_res = client.patch(url, {"assignee_ids": []}, format="json")
+    assert clear_res.status_code == 200
+    assert clear_res.data["status_id"] == 5
+    assert clear_res.data["assignee_ids"] == []
+
+
 @pytest.mark.parametrize(
     "changes,field",
     [
@@ -414,7 +468,7 @@ def test_api_forbids_non_planned_status_without_assignees(edit_case, status_id):
         ({"start_date": "2026-1-01"}, "start_date"),
         ({"activity_area_ids": []}, "activity_area_ids"),
         ({"activity_area_ids": [999999]}, "activity_area_ids"),
-        ({"status_id": 5}, "status_id"),
+        ({"status_id": 6}, "status_id"),
         ({"assignee_ids": [999999]}, "assignee_ids"),
     ],
 )
@@ -546,6 +600,51 @@ def test_api_required_task_allows_only_assignees_and_status_updates(edit_case):
     assert set(event.changes.keys()) == {"status", "assignees"}
 
 
+def test_api_forbids_archiving_required_task(edit_case):
+    entry = edit_case["entry"]
+    required_task = edit_case["required_task"]
+    teammate = edit_case["teammate"]
+    url = reverse("workflow:task-update", args=[entry.pk, required_task.pk])
+
+    client = APIClient()
+
+    # Капитан не может перевести обязательную задачу из 1/2/3 в «В архиве» (5) -> 400
+    client.force_authenticate(edit_case["captain"])
+    res_cap = client.patch(url, {"status_id": 5}, format="json")
+    assert res_cap.status_code == 400
+    assert "status_id" in res_cap.data
+    assert not required_task.events.exists()
+
+    # Наставник, admin и ЦПДС также не могут перевести обязательную задачу в «В архиве» (5) -> 400
+    for role_user in (edit_case["mentor"], edit_case["admin"], edit_case["cpds"]):
+        client.force_authenticate(role_user)
+        res_staff = client.patch(url, {"status_id": 5}, format="json")
+        assert res_staff.status_code == 400
+        assert "status_id" in res_staff.data
+
+    # Переводим обязательную задачу в «Выполнено» (4):
+    # капитан при попытке 4 -> 5 получает 403, а наставник/admin/ЦПДС — 400
+    client.force_authenticate(edit_case["mentor"])
+    assert (
+        client.patch(
+            url, {"status_id": 4, "assignee_ids": [teammate.pk]}, format="json"
+        ).status_code
+        == 200
+    )
+
+    client.force_authenticate(edit_case["captain"])
+    assert client.patch(url, {"status_id": 5}, format="json").status_code == 403
+
+    for role_user in (edit_case["mentor"], edit_case["admin"], edit_case["cpds"]):
+        client.force_authenticate(role_user)
+        res_done_archive = client.patch(url, {"status_id": 5}, format="json")
+        assert res_done_archive.status_code == 400
+        assert "status_id" in res_done_archive.data
+
+    required_task.refresh_from_db()
+    assert required_task.status_id == 4
+
+
 def test_api_update_rolls_back_on_history_failure(edit_case):
     entry = edit_case["entry"]
     task = edit_case["task"]
@@ -598,5 +697,9 @@ def test_task_edit_openapi():
         "due_date",
     }
     assert not request_schema.get("required")
+    status_schema = request_schema["properties"]["status_id"]
+    if "$ref" in status_schema:
+        status_schema = components[status_schema["$ref"].rsplit("/", 1)[-1]]
+    assert status_schema["enum"] == [1, 2, 3, 4, 5]
     response_schema = components[response_ref.rsplit("/", 1)[-1]]
     assert response_schema["properties"]["isRequired"]["type"] == "boolean"

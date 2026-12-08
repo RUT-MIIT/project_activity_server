@@ -2,7 +2,12 @@
 
 from django.db import migrations
 
-from workflow.constants import STARTER_STATUSES
+_PD47_STATUSES = (
+    (1, "Запланирована"),
+    (2, "В работе"),
+    (3, "На проверке"),
+    (4, "Выполнено"),
+)
 
 
 def update_task_statuses_pd47(apps, schema_editor):
@@ -18,7 +23,7 @@ def update_task_statuses_pd47(apps, schema_editor):
         old_4 is not None and old_4.code == "В архиве"
     )
 
-    for status_id, code in STARTER_STATUSES:
+    for status_id, code in _PD47_STATUSES:
         TaskStatus.objects.update_or_create(pk=status_id, defaults={"code": code})
 
     if needs_remap:
