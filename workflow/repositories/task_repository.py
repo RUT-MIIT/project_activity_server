@@ -7,7 +7,7 @@ from typing import Any
 from django.db.models import QuerySet
 
 from teams.models import TeamSemester
-from workflow.models import ProjectTask, ProjectTaskEvent
+from workflow.models import ProjectTask, ProjectTaskArtifact, ProjectTaskEvent
 
 
 _SCALAR_TASK_UPDATE_FIELDS = {
@@ -81,7 +81,11 @@ class WorkflowTaskRepository:
     ) -> ProjectTask | None:
         return (
             ProjectTask.objects.select_for_update()
-            .select_related("team_semester", "team_semester__semester")
+            .select_related(
+                "team_semester",
+                "team_semester__semester",
+                "team_semester__team",
+            )
             .filter(pk=task_id, team_semester_id=team_semester_id)
             .first()
         )
@@ -116,6 +120,25 @@ class WorkflowTaskRepository:
         if activity_area_ids is not None:
             task.activity_areas.set(activity_area_ids)
         return task
+
+    def get_task_artifact_files(self, task_id: int) -> list[tuple[Any, str]]:
+        artifacts = (
+            ProjectTaskArtifact.objects.filter(
+                task_id=task_id,
+                type=ProjectTaskArtifact.Type.FILE,
+            )
+            .exclude(file="")
+            .exclude(file__isnull=True)
+            .only("id", "file")
+        )
+        return [
+            (artifact.file.storage, artifact.file.name)
+            for artifact in artifacts
+            if artifact.file and artifact.file.name
+        ]
+
+    def delete_project_task(self, task: ProjectTask) -> None:
+        task.delete()
 
     def get_task_events_queryset(self, task_id: int) -> QuerySet[ProjectTaskEvent]:
         return ProjectTaskEvent.objects.filter(task_id=task_id)

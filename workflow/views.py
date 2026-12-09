@@ -662,6 +662,17 @@ class ProjectTaskUpdateView(GenericAPIView):
 
         return Response(task_dto.to_dict(), status=status.HTTP_200_OK)
 
+    @extend_schema(responses={204: None})
+    def delete(self, request, team_semester_id, task_id):
+        with _map_domain_errors():
+            ProjectTaskService().delete_task(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                task_id=task_id,
+            )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class ProjectTaskMoveStageView(GenericAPIView):
     serializer_class = ProjectTaskMoveStageSerializer

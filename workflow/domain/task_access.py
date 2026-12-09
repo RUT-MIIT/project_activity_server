@@ -47,6 +47,19 @@ def can_edit_project_task(user: User, task: ProjectTask) -> bool:
     return _is_task_manager(user, task.team_semester)
 
 
+def can_delete_project_task(user: User, task: ProjectTask) -> bool:
+    """Проверяет право удаления карточки задачи (ответственный своего института, admin, ЦПДС)."""
+    role = get_role_code(user)
+    if role in {"admin", "cpds"}:
+        return True
+    if role == "institute_validator":
+        group = task.team_semester.team.home_study_group
+        return group is not None and group.institute_id in get_user_institute_codes(
+            user
+        )
+    return False
+
+
 def can_change_project_task_status(
     user: User, task: ProjectTask, new_status_id: int
 ) -> bool:

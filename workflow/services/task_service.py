@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import date
 from typing import Any
 
@@ -22,6 +23,7 @@ from workflow.domain.stage_sets import resolve_project_stage_set
 from workflow.domain.task_access import (
     can_change_project_task_status,
     can_create_project_task,
+    can_delete_project_task,
     can_edit_project_task,
     can_move_project_task,
     can_view_project_task,
@@ -314,3 +316,34 @@ class ProjectTaskService:
                 self.task_repo.update_task_stage(locked_task, stage_id)
             task.refresh_from_db()
         return ProjectTaskDTO(task)
+
+    @transaction.atomic
+    def delete_task(
+        self,
+        *,
+        actor: Any,
+        team_semester_id: int,
+        task_id: int,
+    ) -> None:
+        task = self.task_repo.get_task_with_team_semester_for_update(
+            task_id, team_semester_id
+        )
+        if task is None:
+            raise WorkflowNotFoundError("Задача не найдена.")
+        if not can_delete_project_task(actor, task):
+            raise WorkflowPermissionError("Нет доступа к удалению этой задачи.")
+        if task.is_required:
+            raise WorkflowValidationError(
+                {"isRequired": "Обязательную задачу нельзя удалить."}
+            )
+
+        artifact_files = self.task_repo.get_task_artifact_files(task.pk)
+        self.task_repo.delete_project_task(task)
+        if artifact_files:
+
+            def _cleanup_files() -> None:
+                for storage, file_name in artifact_files:
+                    with suppress(Exception):
+                        storage.delete(file_name)
+
+            transaction.on_commit(_cleanup_files)

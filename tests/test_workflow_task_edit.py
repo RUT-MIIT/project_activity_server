@@ -339,9 +339,9 @@ def test_api_status_transitions_by_role_and_forbids_delete(edit_case):
         assert client.patch(url, {"status_id": 5}, format="json").status_code == 200
         assert client.patch(url, {"status_id": 4}, format="json").status_code == 200
 
-    # Удаление карточки через API не предусмотрено
+    # Метод PUT не предусмотрен
     client.force_authenticate(edit_case["admin"])
-    assert client.delete(url).status_code == 405
+    assert client.put(url, {"title": "PUT"}, format="json").status_code == 405
     assert ProjectTask.objects.filter(pk=task.pk).exists()
 
 
@@ -681,7 +681,7 @@ def test_task_edit_openapi():
     path_item = schema["paths"][
         "/api/workflow/team-semesters/{team_semester_id}/tasks/{task_id}/"
     ]
-    assert set(path_item.keys()) == {"get", "patch"}
+    assert set(path_item.keys()) == {"get", "patch", "delete"}
     operation = path_item["patch"]
     request_ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
     response_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
