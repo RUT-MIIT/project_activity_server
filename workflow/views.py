@@ -11,6 +11,10 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from workflow.constants import (
+    TEAM_ACTIVITY_DEFAULT_PAGE_SIZE,
+    TEAM_ACTIVITY_MAX_PAGE_SIZE,
+)
 from workflow.domain.exceptions import (
     WorkflowNotFoundError,
     WorkflowPermissionError,
@@ -27,6 +31,7 @@ from workflow.dto.subtask import (
 from workflow.dto.task import (
     CreateProjectTaskInputDTO,
     ProjectTaskEventDTO,
+    TeamActivityEventDTO,
     UpdateProjectTaskInputDTO,
 )
 from workflow.models import (
@@ -323,6 +328,30 @@ _PROJECT_TASK_EVENT_SCHEMA = inline_serializer(
             fields={
                 "id": serializers.IntegerField(),
                 "name": serializers.CharField(),
+            },
+        ),
+        "changes": serializers.JSONField(),
+    },
+)
+
+_TEAM_ACTIVITY_EVENT_SCHEMA = inline_serializer(
+    name="TeamActivityEvent",
+    fields={
+        "id": serializers.IntegerField(),
+        "kind": serializers.ChoiceField(choices=ProjectTaskEvent.Kind.values),
+        "created_at": serializers.DateTimeField(),
+        "actor": inline_serializer(
+            name="TeamActivityEventActor",
+            fields={
+                "id": serializers.IntegerField(),
+                "name": serializers.CharField(),
+            },
+        ),
+        "task": inline_serializer(
+            name="TeamActivityEventTask",
+            fields={
+                "id": serializers.IntegerField(),
+                "title": serializers.CharField(),
             },
         ),
         "changes": serializers.JSONField(),
@@ -721,6 +750,60 @@ class ProjectTaskHistoryView(GenericAPIView):
             return self.get_paginated_response(payload)
 
         payload = [ProjectTaskEventDTO(event).to_dict() for event in queryset]
+        return Response(payload)
+
+
+class TeamActivityPagination(CursorPagination):
+    page_size = TEAM_ACTIVITY_DEFAULT_PAGE_SIZE
+    page_size_query_param = "page_size"
+    max_page_size = TEAM_ACTIVITY_MAX_PAGE_SIZE
+    ordering = "-id"
+
+    def get_page_size(self, request):
+        raw = request.query_params.get(self.page_size_query_param)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return self.page_size
+        return ProjectTaskHistoryService().normalize_page_size(raw)
+
+
+class TeamActivityView(GenericAPIView):
+    serializer_class = type(_TEAM_ACTIVITY_EVENT_SCHEMA)
+    pagination_class = TeamActivityPagination
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="actor_id",
+                type=OpenApiTypes.INT,
+                required=False,
+                description="Фильтр по ID пользователя, выполнившего действие.",
+            ),
+            OpenApiParameter(
+                name="kind",
+                type=OpenApiTypes.STR,
+                enum=ProjectTaskEvent.Kind.values,
+                required=False,
+                description="Фильтр по типу события активности.",
+            ),
+        ],
+        responses={200: type(_TEAM_ACTIVITY_EVENT_SCHEMA)(many=True)},
+    )
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            queryset = ProjectTaskHistoryService().get_team_activity_queryset(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                actor_id=request.query_params.get("actor_id"),
+                kind=request.query_params.get("kind"),
+            )
+            page = self.paginate_queryset(queryset)
+
+        if page is not None:
+            payload = [TeamActivityEventDTO(event).to_dict() for event in page]
+            return self.get_paginated_response(payload)
+
+        payload = [TeamActivityEventDTO(event).to_dict() for event in queryset]
         return Response(payload)
 
 

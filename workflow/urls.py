@@ -18,6 +18,7 @@ from workflow.views import (
     ProjectTeamArtifactListView,
     ProjectTeamRecentArtifactListView,
     TaskStatusListView,
+    TeamActivityView,
     TeamSemesterEventListView,
     WorkflowEventDetailUpdateView,
     WorkflowEventFileDownloadView,
@@ -51,6 +52,11 @@ urlpatterns = [
         "team-semesters/<int:team_semester_id>/dashboard/",
         ProjectTaskDashboardView.as_view(),
         name="task-dashboard",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/activity/",
+        TeamActivityView.as_view(),
+        name="team-activity",
     ),
     path("team-semesters/<int:team_semester_id>/tasks/", ProjectTaskCreateView.as_view(), name="task-create"),
     path(

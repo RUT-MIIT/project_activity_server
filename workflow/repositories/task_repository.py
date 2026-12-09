@@ -143,6 +143,33 @@ class WorkflowTaskRepository:
     def get_task_events_queryset(self, task_id: int) -> QuerySet[ProjectTaskEvent]:
         return ProjectTaskEvent.objects.filter(task_id=task_id)
 
+    def get_team_semester_for_activity(
+        self, team_semester_id: int
+    ) -> TeamSemester | None:
+        return (
+            TeamSemester.objects.select_related("team__home_study_group")
+            .filter(pk=team_semester_id)
+            .first()
+        )
+
+    def get_team_events_queryset(
+        self,
+        team_semester_id: int,
+        *,
+        actor_id: int | None = None,
+        kind: str | None = None,
+    ) -> QuerySet[ProjectTaskEvent]:
+        queryset = (
+            ProjectTaskEvent.objects.select_related("task")
+            .defer("task__description")
+            .filter(task__team_semester_id=team_semester_id)
+        )
+        if kind is not None:
+            queryset = queryset.filter(kind=kind)
+        if actor_id is not None:
+            queryset = queryset.filter(actor__id=actor_id)
+        return queryset
+
     def create_task_event(
         self,
         *,

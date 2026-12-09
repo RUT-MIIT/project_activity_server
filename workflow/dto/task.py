@@ -126,3 +126,31 @@ class ProjectTaskEventDTO:
             "actor": self.actor,
             "changes": self.changes,
         }
+
+
+class TeamActivityEventDTO:
+    """DTO события ленты активности команды."""
+
+    def __init__(self, event: ProjectTaskEvent) -> None:
+        self.id = event.pk
+        self.kind = event.kind
+        self.created_at = timezone.localtime(event.created_at).isoformat()
+        self.actor = {
+            "id": event.actor["id"],
+            "name": event.actor["name"],
+        }
+        self.task = {
+            "id": event.task_id,
+            "title": event.task.title,
+        }
+        self.changes = event.changes
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "created_at": self.created_at,
+            "actor": self.actor,
+            "task": self.task,
+            "changes": self.changes,
+        }
