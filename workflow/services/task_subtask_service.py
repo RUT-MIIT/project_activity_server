@@ -31,7 +31,9 @@ from workflow.dto.subtask import (
     CreateProjectTaskSubtaskInputDTO,
     ProjectTaskSubtaskDTO,
     UpdateProjectTaskSubtaskInputDTO,
+    subtask_sort_key,
 )
+from workflow.repositories.board_repository import WorkflowBoardRepository
 from workflow.repositories.reference_repository import WorkflowReferenceRepository
 from workflow.repositories.subtask_repository import WorkflowTaskSubtaskRepository
 from workflow.repositories.task_repository import WorkflowTaskRepository
@@ -46,10 +48,12 @@ class ProjectTaskSubtaskService:
         task_repo: WorkflowTaskRepository | None = None,
         subtask_repo: WorkflowTaskSubtaskRepository | None = None,
         reference_repo: WorkflowReferenceRepository | None = None,
+        board_repo: WorkflowBoardRepository | None = None,
     ) -> None:
         self.task_repo = task_repo or WorkflowTaskRepository()
         self.subtask_repo = subtask_repo or WorkflowTaskSubtaskRepository()
         self.reference_repo = reference_repo or WorkflowReferenceRepository()
+        self.board_repo = board_repo or WorkflowBoardRepository()
 
     def _normalize_text(self, text: Any) -> str:
         if not isinstance(text, str):
@@ -108,6 +112,25 @@ class ProjectTaskSubtaskService:
             raise WorkflowPermissionError("Нет доступа к подзадачам этой задачи.")
 
         subtasks = self.subtask_repo.get_task_subtasks(task.pk)
+        if task.required_template_id is not None:
+            active_map = self.board_repo.get_active_required_subtask_template_pairs(
+                {task.required_template_id}
+            )
+            active_sub_tpl_ids = set(active_map.get(task.required_template_id, ()))
+            if active_sub_tpl_ids:
+                existing_sub_tpl_ids = {
+                    s.required_template_id
+                    for s in subtasks
+                    if s.required_template_id is not None
+                }
+                if active_sub_tpl_ids - existing_sub_tpl_ids:
+                    self.board_repo.materialize_missing_required_subtasks(
+                        team_semester_id=task.team_semester_id,
+                        required_task_ids=[task.pk],
+                    )
+                    subtasks = self.subtask_repo.get_task_subtasks(task.pk)
+
+        subtasks.sort(key=subtask_sort_key)
         subtask_ids = [subtask.pk for subtask in subtasks]
         assignees_map = self.subtask_repo.get_subtask_assignee_ids_map(subtask_ids)
         areas_map = self.subtask_repo.get_subtask_activity_area_ids_map(subtask_ids)
@@ -187,6 +210,10 @@ class ProjectTaskSubtaskService:
         if not can_toggle:
             raise WorkflowPermissionError(
                 "Нет доступа к редактированию этой подзадачи."
+            )
+        if subtask.is_required and (data.provided_fields - {"is_completed"}):
+            raise WorkflowPermissionError(
+                "В обязательной подзадаче можно изменять только статус выполнения."
             )
         if (data.provided_fields - {"is_completed"}) and not can_manage:
             raise WorkflowPermissionError(
@@ -281,7 +308,9 @@ class ProjectTaskSubtaskService:
         )
         if subtask is None:
             raise WorkflowNotFoundError("Подзадача не найдена.")
-        if not can_delete_project_task_subtask(actor, subtask.task):
+        if subtask.is_required:
+            raise WorkflowPermissionError("Обязательную подзадачу нельзя удалить.")
+        if not can_delete_project_task_subtask(actor, subtask):
             raise WorkflowPermissionError("Нет доступа к удалению этой подзадачи.")
 
         task = subtask.task

@@ -8,6 +8,8 @@ from workflow.models import (
     ProjectStage,
     ProjectStageSet,
     ProjectStageSetItem,
+    ProjectTaskSubtask,
+    RequiredProjectTaskSubtaskTemplate,
     RequiredProjectTaskTemplate,
     TaskStatus,
     WorkflowEvent,
@@ -99,6 +101,14 @@ class ProjectStageSetAdmin(admin.ModelAdmin):
     inlines = (ProjectStageSetItemInline,)
 
 
+class RequiredProjectTaskSubtaskTemplateInline(admin.TabularInline):
+    model = RequiredProjectTaskSubtaskTemplate
+    fields = ("text", "activity_areas", "position", "is_active", "created_by")
+    readonly_fields = ("created_by",)
+    extra = 1
+    ordering = ("position", "id")
+
+
 @admin.register(RequiredProjectTaskTemplate)
 class RequiredProjectTaskTemplateAdmin(admin.ModelAdmin):
     list_display = ("title", "stage_set", "stage", "position", "is_active", "due_date")
@@ -106,7 +116,28 @@ class RequiredProjectTaskTemplateAdmin(admin.ModelAdmin):
     search_fields = ("title", "description")
     filter_horizontal = ("activity_areas",)
     autocomplete_fields = ("stage_set", "stage")
+    inlines = (RequiredProjectTaskSubtaskTemplateInline,)
     ordering = ("stage_set", "stage", "position", "id")
+
+    def save_formset(self, request, form, formset, change):
+        instances = formset.save(commit=False)
+        for obj in formset.deleted_objects:
+            obj.delete()
+        for obj in instances:
+            if isinstance(obj, RequiredProjectTaskSubtaskTemplate) and not obj.created_by_id:
+                obj.created_by = request.user
+            obj.save()
+        formset.save_m2m()
+
+
+@admin.register(ProjectTaskSubtask)
+class ProjectTaskSubtaskAdmin(admin.ModelAdmin):
+    list_display = ("text", "task", "is_required", "is_completed", "author", "created_at")
+    list_filter = ("is_required", "is_completed")
+    search_fields = ("text", "task__title", "author__email", "author__last_name")
+    filter_horizontal = ("assignees", "activity_areas")
+    raw_id_fields = ("task", "author", "completed_by", "required_template")
+    ordering = ("-id",)
 
 
 @admin.register(EventType)

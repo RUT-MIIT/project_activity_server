@@ -130,6 +130,7 @@ _PROJECT_DASHBOARD_SUBTASK_SCHEMA = inline_serializer(
         "id": serializers.IntegerField(),
         "text": serializers.CharField(),
         "isCompleted": serializers.BooleanField(),
+        "isRequired": serializers.BooleanField(),
         "completed_by": inline_serializer(
             name="ProjectDashboardSubtaskCompletedBy",
             allow_null=True,
@@ -412,6 +413,7 @@ _PROJECT_TASK_SUBTASK_SCHEMA = inline_serializer(
         "task_id": serializers.IntegerField(),
         "text": serializers.CharField(),
         "isCompleted": serializers.BooleanField(),
+        "isRequired": serializers.BooleanField(),
         "completed_by": inline_serializer(
             name="ProjectTaskSubtaskCompletedBy",
             allow_null=True,

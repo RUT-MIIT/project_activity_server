@@ -47,7 +47,9 @@ class WorkflowDashboardRepository:
             return {}
         result: dict[int, list[ProjectTaskSubtask]] = defaultdict(list)
         for subtask in (
-            ProjectTaskSubtask.objects.select_related("completed_by")
+            ProjectTaskSubtask.objects.select_related(
+                "completed_by", "required_template"
+            )
             .filter(task_id__in=task_ids)
             .order_by("task_id", "id")
         ):

@@ -6,6 +6,8 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 
+from workflow.constants import SUBTASK_TEXT_MAX_LENGTH
+
 
 class TaskStatus(models.Model):
     id = models.PositiveIntegerField(primary_key=True)
@@ -130,6 +132,60 @@ class RequiredProjectTaskTemplate(models.Model):
         return self.title
 
 
+class RequiredProjectTaskSubtaskTemplate(models.Model):
+    task_template = models.ForeignKey(
+        RequiredProjectTaskTemplate,
+        on_delete=models.CASCADE,
+        related_name="subtask_templates",
+        verbose_name="Шаблон обязательной задачи",
+    )
+    text = models.CharField("Текст подзадачи", max_length=SUBTASK_TEXT_MAX_LENGTH)
+    activity_areas = models.ManyToManyField(
+        ActivityArea,
+        related_name="+",
+        blank=True,
+        verbose_name="Сферы деятельности",
+    )
+    position = models.PositiveIntegerField(
+        "Позиция",
+        default=1,
+        validators=[MinValueValidator(1)],
+    )
+    is_active = models.BooleanField("Активен", default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+        verbose_name="Автор",
+    )
+
+    class Meta:
+        verbose_name = "Шаблон обязательной подзадачи"
+        verbose_name_plural = "Шаблоны обязательных подзадач"
+        ordering = ["task_template_id", "position", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(position__gt=0),
+                name="workflow_req_subtask_tpl_pos_gt_zero",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["task_template", "is_active", "position", "id"],
+                name="workflow_req_subtpl_active",
+            ),
+        ]
+
+    def clean(self) -> None:
+        normalized = (self.text or "").strip()
+        if not normalized:
+            raise ValidationError({"text": "Текст подзадачи не может быть пустым."})
+        self.text = normalized
+
+    def __str__(self) -> str:
+        return self.text
+
+
 class ProjectTask(models.Model):
     team_semester = models.ForeignKey("teams.TeamSemester", on_delete=models.CASCADE, related_name="project_tasks")
     stage = models.ForeignKey(ProjectStage, on_delete=models.PROTECT)
@@ -179,6 +235,15 @@ class ProjectTaskSubtask(models.Model):
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
+    required_template = models.ForeignKey(
+        RequiredProjectTaskSubtaskTemplate,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_subtasks",
+        verbose_name="Шаблон обязательной подзадачи",
+    )
+    is_required = models.BooleanField("Обязательная", default=False)
     text = models.CharField(max_length=500)
     is_completed = models.BooleanField(default=False)
     completed_by = models.ForeignKey(
@@ -199,10 +264,22 @@ class ProjectTaskSubtask(models.Model):
     updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        verbose_name = "Подзадача задачи"
+        verbose_name_plural = "Подзадачи задач"
         ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["task", "required_template"],
+                condition=models.Q(required_template__isnull=False),
+                name="workflow_unique_task_required_subtask_template",
+            ),
+        ]
         indexes = [
             models.Index(fields=["task", "id"], name="workflow_task_subtask_order")
         ]
+
+    def __str__(self) -> str:
+        return self.text
 
 
 class ProjectTaskComment(models.Model):

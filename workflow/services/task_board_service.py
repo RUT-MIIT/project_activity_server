@@ -93,6 +93,11 @@ class ProjectTaskBoardService:
                     )
                     tasks = self.board_repo.get_board_tasks(team_semester.pk)
 
+        self.board_repo.ensure_required_subtasks_materialized(
+            team_semester_id=team_semester.pk,
+            tasks=tasks,
+        )
+
         task_ids = [task.pk for task in tasks]
         assignees_map = self.board_repo.get_task_assignee_ids_map(task_ids)
         areas_map = self.board_repo.get_task_activity_area_ids_map(task_ids)

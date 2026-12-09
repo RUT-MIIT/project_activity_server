@@ -15,6 +15,7 @@ from workflow.models import (
     ProjectTaskArtifact,
     ProjectTaskComment,
     ProjectTaskSubtask,
+    RequiredProjectTaskSubtaskTemplate,
     RequiredProjectTaskTemplate,
 )
 
@@ -154,6 +155,174 @@ class WorkflowBoardRepository:
         except IntegrityError:
             # Конкурентный запрос успел вставить те же шаблоны (например, на SQLite без row locks).
             return 0
+
+    def get_active_required_subtask_template_pairs(
+        self, task_template_ids: set[int]
+    ) -> dict[int, list[int]]:
+        if not task_template_ids:
+            return {}
+        result: dict[int, list[int]] = defaultdict(list)
+        for task_tpl_id, sub_tpl_id in (
+            RequiredProjectTaskSubtaskTemplate.objects.filter(
+                task_template_id__in=task_template_ids,
+                is_active=True,
+            )
+            .order_by("task_template_id", "position", "id")
+            .values_list("task_template_id", "pk")
+        ):
+            result[task_tpl_id].append(sub_tpl_id)
+        return dict(result)
+
+    def get_existing_required_subtask_pairs(
+        self, task_ids: list[int]
+    ) -> set[tuple[int, int]]:
+        if not task_ids:
+            return set()
+        return set(
+            ProjectTaskSubtask.objects.filter(
+                task_id__in=task_ids,
+                required_template_id__isnull=False,
+            ).values_list("task_id", "required_template_id")
+        )
+
+    def materialize_missing_required_subtasks(
+        self,
+        *,
+        team_semester_id: int,
+        required_task_ids: list[int],
+    ) -> int:
+        """Атомарно и идемпотентно досоздаёт недостающие обязательные подзадачи команды."""
+        if not required_task_ids:
+            return 0
+        try:
+            with transaction.atomic():
+                locked_ts = (
+                    TeamSemester.objects.select_for_update()
+                    .filter(pk=team_semester_id)
+                    .first()
+                )
+                if locked_ts is None:
+                    return 0
+
+                tasks = list(
+                    ProjectTask.objects.filter(
+                        pk__in=required_task_ids,
+                        team_semester_id=team_semester_id,
+                        required_template_id__isnull=False,
+                    ).only("id", "required_template_id")
+                )
+                if not tasks:
+                    return 0
+
+                task_ids = [t.pk for t in tasks]
+                existing_pairs = set(
+                    ProjectTaskSubtask.objects.filter(
+                        task_id__in=task_ids,
+                        required_template_id__isnull=False,
+                    ).values_list("task_id", "required_template_id")
+                )
+
+                task_template_ids = {
+                    t.required_template_id
+                    for t in tasks
+                    if t.required_template_id is not None
+                }
+                templates_by_task_tpl: dict[
+                    int, list[RequiredProjectTaskSubtaskTemplate]
+                ] = defaultdict(list)
+                for tpl in RequiredProjectTaskSubtaskTemplate.objects.filter(
+                    task_template_id__in=task_template_ids,
+                    is_active=True,
+                ).order_by("position", "id"):
+                    templates_by_task_tpl[tpl.task_template_id].append(tpl)
+
+                missing_pairs: list[tuple[int, RequiredProjectTaskSubtaskTemplate]] = []
+                for task in tasks:
+                    if task.required_template_id is None:
+                        continue
+                    for tpl in templates_by_task_tpl.get(task.required_template_id, ()):
+                        if (task.pk, tpl.pk) not in existing_pairs:
+                            missing_pairs.append((task.pk, tpl))
+                if not missing_pairs:
+                    return 0
+
+                sub_tpl_ids = {tpl.pk for _, tpl in missing_pairs}
+                tpl_area_map: dict[int, list[int]] = defaultdict(list)
+                for tpl_id, area_id in (
+                    RequiredProjectTaskSubtaskTemplate.activity_areas.through.objects.filter(
+                        requiredprojecttasksubtasktemplate_id__in=sub_tpl_ids
+                    )
+                    .order_by(
+                        "requiredprojecttasksubtasktemplate_id", "activityarea_id"
+                    )
+                    .values_list(
+                        "requiredprojecttasksubtasktemplate_id", "activityarea_id"
+                    )
+                ):
+                    tpl_area_map[tpl_id].append(area_id)
+
+                new_subtasks = [
+                    ProjectTaskSubtask(
+                        task_id=task_id,
+                        author_id=tpl.created_by_id,
+                        text=tpl.text,
+                        is_completed=False,
+                        required_template=tpl,
+                        is_required=True,
+                    )
+                    for task_id, tpl in missing_pairs
+                ]
+                created_subtasks = ProjectTaskSubtask.objects.bulk_create(new_subtasks)
+
+                subtask_area_through = ProjectTaskSubtask.activity_areas.through
+                through_rows = [
+                    subtask_area_through(
+                        projecttasksubtask_id=subtask.pk, activityarea_id=area_id
+                    )
+                    for subtask in created_subtasks
+                    if subtask.required_template_id is not None
+                    for area_id in tpl_area_map.get(subtask.required_template_id, ())
+                ]
+                if through_rows:
+                    subtask_area_through.objects.bulk_create(through_rows)
+                return len(created_subtasks)
+        except IntegrityError:
+            # Конкурентный запрос успел вставить те же шаблоны (например, на SQLite без row locks).
+            return 0
+
+    def ensure_required_subtasks_materialized(
+        self,
+        *,
+        team_semester_id: int,
+        tasks: list[ProjectTask],
+    ) -> int:
+        required_tasks = [t for t in tasks if t.required_template_id is not None]
+        if not required_tasks:
+            return 0
+        task_template_ids = {
+            t.required_template_id
+            for t in required_tasks
+            if t.required_template_id is not None
+        }
+        active_map = self.get_active_required_subtask_template_pairs(task_template_ids)
+        if not active_map:
+            return 0
+        expected_pairs = {
+            (t.pk, sub_tpl_id)
+            for t in required_tasks
+            if t.required_template_id is not None
+            for sub_tpl_id in active_map.get(t.required_template_id, ())
+        }
+        if not expected_pairs:
+            return 0
+        required_task_ids = [t.pk for t in required_tasks]
+        existing_pairs = self.get_existing_required_subtask_pairs(required_task_ids)
+        if expected_pairs - existing_pairs:
+            return self.materialize_missing_required_subtasks(
+                team_semester_id=team_semester_id,
+                required_task_ids=required_task_ids,
+            )
+        return 0
 
     def get_task_assignee_ids_map(self, task_ids: list[int]) -> dict[int, list[int]]:
         if not task_ids:

@@ -126,14 +126,26 @@ def can_create_project_task_subtask(user: User, task: ProjectTask) -> bool:
     return can_manage_project_task_subtasks(user, task)
 
 
-def can_edit_project_task_subtask(user: User, task: ProjectTask) -> bool:
-    """Проверяет право редактирования подзадачи."""
-    return can_manage_project_task_subtasks(user, task)
+def can_edit_project_task_subtask(
+    user: User, target: ProjectTask | ProjectTaskSubtask
+) -> bool:
+    """Проверяет право редактирования подзадачи (обязательные подзадачи редактировать в API нельзя)."""
+    if isinstance(target, ProjectTaskSubtask):
+        if target.is_required:
+            return False
+        return can_manage_project_task_subtasks(user, target.task)
+    return can_manage_project_task_subtasks(user, target)
 
 
-def can_delete_project_task_subtask(user: User, task: ProjectTask) -> bool:
-    """Проверяет право удаления подзадачи."""
-    return can_manage_project_task_subtasks(user, task)
+def can_delete_project_task_subtask(
+    user: User, target: ProjectTask | ProjectTaskSubtask
+) -> bool:
+    """Проверяет право удаления подзадачи (обязательные подзадачи удалять в API нельзя)."""
+    if isinstance(target, ProjectTaskSubtask):
+        if target.is_required:
+            return False
+        return can_manage_project_task_subtasks(user, target.task)
+    return can_manage_project_task_subtasks(user, target)
 
 
 def _has_team_task_access(user: User, team_semester: TeamSemester) -> bool:

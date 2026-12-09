@@ -21,6 +21,7 @@ from workflow.dto.dashboard import (
     ProjectDashboardTaskDTO,
     ProjectDashboardTeamProgressDTO,
 )
+from workflow.dto.subtask import subtask_sort_key
 from workflow.models import ProjectTask
 from workflow.repositories.board_repository import WorkflowBoardRepository
 from workflow.repositories.dashboard_repository import WorkflowDashboardRepository
@@ -105,6 +106,11 @@ class ProjectTaskDashboardService:
                     )
                     tasks = self.dashboard_repo.get_dashboard_tasks(team_semester.pk)
 
+        self.board_repo.ensure_required_subtasks_materialized(
+            team_semester_id=team_semester.pk,
+            tasks=tasks,
+        )
+
         non_archived_tasks = [
             task for task in tasks if task.status_id != ARCHIVED_STATUS_ID
         ]
@@ -168,7 +174,10 @@ class ProjectTaskDashboardService:
                         subtask,
                         can_toggle_completed=True,
                     )
-                    for subtask in subtasks_map.get(task.pk, [])
+                    for subtask in sorted(
+                        subtasks_map.get(task.pk, []),
+                        key=subtask_sort_key,
+                    )
                 ]
                 my_tasks.append(
                     ProjectDashboardTaskDTO(

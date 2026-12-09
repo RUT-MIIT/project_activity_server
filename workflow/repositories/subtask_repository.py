@@ -21,7 +21,9 @@ class WorkflowTaskSubtaskRepository:
 
     def get_task_subtasks(self, task_id: int) -> list[ProjectTaskSubtask]:
         return list(
-            ProjectTaskSubtask.objects.select_related("author", "completed_by")
+            ProjectTaskSubtask.objects.select_related(
+                "author", "completed_by", "required_template"
+            )
             .filter(task_id=task_id)
             .order_by("id")
         )
@@ -88,7 +90,7 @@ class WorkflowTaskSubtaskRepository:
     ) -> ProjectTaskSubtask | None:
         return (
             ProjectTaskSubtask.objects.select_for_update()
-            .select_related("task", "task__team_semester", "author")
+            .select_related("task", "task__team_semester", "author", "required_template")
             .filter(
                 pk=subtask_id,
                 task_id=task_id,

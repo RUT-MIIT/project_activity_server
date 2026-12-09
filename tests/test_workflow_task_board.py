@@ -2,6 +2,7 @@ from datetime import date
 from unittest.mock import patch
 
 import pytest
+from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
@@ -29,6 +30,7 @@ from workflow.models import (
     ProjectTaskComment,
     ProjectTaskEvent,
     ProjectTaskSubtask,
+    RequiredProjectTaskSubtaskTemplate,
     RequiredProjectTaskTemplate,
 )
 
@@ -577,6 +579,32 @@ def test_required_template_validation_and_admin(board_case):
         invalid_dates_tpl.full_clean()
     assert "due_date" in exc_info2.value.message_dict
 
+    invalid_subtask_empty = RequiredProjectTaskSubtaskTemplate(
+        task_template=RequiredProjectTaskTemplate(
+            stage_set=board_case["stage_set"],
+            stage=board_case["stage1"],
+            title="Временный",
+            description="Описание",
+        ),
+        text="   ",
+        created_by=board_case["admin"],
+    )
+    with pytest.raises(ValidationError) as exc_sub_empty:
+        invalid_subtask_empty.clean()
+    assert "text" in exc_sub_empty.value.message_dict
+
+    invalid_subtask_pos = RequiredProjectTaskSubtaskTemplate(
+        task_template=invalid_subtask_empty.task_template,
+        text="Подзадача",
+        position=0,
+        created_by=board_case["admin"],
+    )
+    with pytest.raises(ValidationError) as exc_sub_pos:
+        invalid_subtask_pos.clean_fields(exclude=["task_template"])
+    assert "position" in exc_sub_pos.value.message_dict
+
+    assert ProjectTaskSubtask in admin.site._registry
+
     admin_client = APIClient()
     admin_client.force_login(board_case["admin"])
     add_url = reverse("admin:workflow_requiredprojecttasktemplate_add")
@@ -590,6 +618,17 @@ def test_required_template_validation_and_admin(board_case):
             "position": 1,
             "is_active": "on",
             "activity_areas": [board_case["area1"].pk],
+            "subtask_templates-TOTAL_FORMS": "2",
+            "subtask_templates-INITIAL_FORMS": "0",
+            "subtask_templates-MIN_NUM_FORMS": "0",
+            "subtask_templates-MAX_NUM_FORMS": "1000",
+            "subtask_templates-0-text": "  Первая обязательная подзадача  ",
+            "subtask_templates-0-activity_areas": [board_case["area2"].pk],
+            "subtask_templates-0-position": "1",
+            "subtask_templates-0-is_active": "on",
+            "subtask_templates-1-text": "Вторая обязательная подзадача",
+            "subtask_templates-1-position": "2",
+            "subtask_templates-1-is_active": "on",
         },
     )
     assert resp.status_code == 302
@@ -597,6 +636,74 @@ def test_required_template_validation_and_admin(board_case):
     assert list(created.activity_areas.values_list("pk", flat=True)) == [
         board_case["area1"].pk
     ]
+    sub_templates = list(created.subtask_templates.order_by("position", "id"))
+    assert len(sub_templates) == 2
+    assert sub_templates[0].text == "Первая обязательная подзадача"
+    assert sub_templates[0].created_by_id == board_case["admin"].pk
+    assert list(sub_templates[0].activity_areas.values_list("pk", flat=True)) == [
+        board_case["area2"].pk
+    ]
+    assert sub_templates[1].created_by_id == board_case["admin"].pk
+
+    # Удаление и редактирование inline-строки в Django Admin + редактирование материализованной подзадачи в админке
+    change_url = reverse(
+        "admin:workflow_requiredprojecttasktemplate_change", args=[created.pk]
+    )
+    change_resp = admin_client.post(
+        change_url,
+        data={
+            "stage_set": board_case["stage_set"].pk,
+            "stage": board_case["stage1"].pk,
+            "title": "Шаблон из админки",
+            "description": "Описание из админки",
+            "position": 1,
+            "is_active": "on",
+            "activity_areas": [board_case["area1"].pk],
+            "subtask_templates-TOTAL_FORMS": "2",
+            "subtask_templates-INITIAL_FORMS": "2",
+            "subtask_templates-MIN_NUM_FORMS": "0",
+            "subtask_templates-MAX_NUM_FORMS": "1000",
+            "subtask_templates-0-id": str(sub_templates[0].pk),
+            "subtask_templates-0-task_template": str(created.pk),
+            "subtask_templates-0-text": "Обновлённая подзадача",
+            "subtask_templates-0-activity_areas": [board_case["area2"].pk],
+            "subtask_templates-0-position": "1",
+            "subtask_templates-0-is_active": "on",
+            "subtask_templates-1-id": str(sub_templates[1].pk),
+            "subtask_templates-1-task_template": str(created.pk),
+            "subtask_templates-1-text": sub_templates[1].text,
+            "subtask_templates-1-position": "2",
+            "subtask_templates-1-is_active": "on",
+            "subtask_templates-1-DELETE": "on",
+        },
+    )
+    assert change_resp.status_code == 302
+    assert list(created.subtask_templates.values_list("text", flat=True)) == [
+        "Обновлённая подзадача"
+    ]
+
+    # Материализуем и проверяем, что админ может открыть/отредактировать конкретную подзадачу команды в ProjectTaskSubtaskAdmin
+    _client_for(board_case["captain"]).get(_board_url(board_case["entry"].pk))
+    mat_sub = ProjectTaskSubtask.objects.get(
+        task__team_semester=board_case["entry"],
+        required_template=sub_templates[0],
+    )
+    sub_change_url = reverse("admin:workflow_projecttasksubtask_change", args=[mat_sub.pk])
+    sub_admin_resp = admin_client.post(
+        sub_change_url,
+        data={
+            "task": str(mat_sub.task_id),
+            "author": str(mat_sub.author_id),
+            "required_template": str(sub_templates[0].pk),
+            "is_required": "on",
+            "text": "Правка через админку",
+            "assignees": [],
+            "activity_areas": [],
+        },
+    )
+    assert sub_admin_resp.status_code == 302
+    mat_sub.refresh_from_db()
+    assert mat_sub.text == "Правка через админку"
 
 
 def test_board_has_no_n_plus_one_and_does_not_fetch_description(board_case):
@@ -759,3 +866,96 @@ def test_board_and_task_detail_openapi_schema():
     task_props = components["ProjectTask"]["properties"]
     assert task_props["created_by_id"].get("nullable") is True
     assert task_props["due_date"].get("nullable") is True
+
+
+def test_board_materializes_required_subtasks_idempotently_and_preserves_snapshot(
+    board_case,
+):
+    entry = board_case["entry"]
+    stage1 = board_case["stage1"]
+    stage_set = board_case["stage_set"]
+    admin_user = board_case["admin"]
+
+    tpl = RequiredProjectTaskTemplate.objects.create(
+        stage_set=stage_set,
+        stage=stage1,
+        title="Задача с подзадачами",
+        description="Описание",
+        position=1,
+    )
+    sub_tpl1 = RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Шаг 1",
+        position=1,
+        is_active=True,
+        created_by=admin_user,
+    )
+    sub_tpl1.activity_areas.add(board_case["area1"])
+    RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Неактивный шаг",
+        position=2,
+        is_active=False,
+        created_by=admin_user,
+    )
+
+    resp1 = _client_for(board_case["member"]).get(_board_url(entry.pk))
+    assert resp1.status_code == 200
+    task_card = resp1.data["stages"][0]["tasks"][0]
+    assert task_card["subtasks_count"] == 1
+    assert task_card["completed_subtasks_count"] == 0
+    assert ProjectTaskEvent.objects.filter(task_id=task_card["id"]).count() == 0
+
+    mat_sub1 = ProjectTaskSubtask.objects.get(task_id=task_card["id"])
+    assert mat_sub1.is_required is True
+    assert mat_sub1.is_completed is False
+    assert mat_sub1.author_id == admin_user.pk
+    assert list(mat_sub1.activity_areas.values_list("pk", flat=True)) == [
+        board_case["area1"].pk
+    ]
+
+    # Изменяем и удаляем старый шаблон, добавляем новый активный
+    sub_tpl1.text = "Переименованный в шаблоне"
+    sub_tpl1.save(update_fields=["text"])
+    sub_tpl1.delete()
+    sub_tpl2 = RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Шаг 2 (новый)",
+        position=2,
+        is_active=True,
+        created_by=admin_user,
+    )
+
+    resp2 = _client_for(board_case["captain"]).get(_board_url(entry.pk))
+    assert resp2.status_code == 200
+    assert resp2.data["stages"][0]["tasks"][0]["subtasks_count"] == 2
+    mat_sub1.refresh_from_db()
+    assert mat_sub1.text == "Шаг 1"
+    assert mat_sub1.is_required is True
+    assert mat_sub1.required_template_id is None
+    assert ProjectTaskSubtask.objects.filter(
+        task_id=task_card["id"], required_template=sub_tpl2
+    ).exists()
+
+    # Проверка O(1) SQL-запросов на тёплой доске с обязательными подзадачами
+    with CaptureQueriesContext(connection) as warm1:
+        assert _client_for(board_case["member"]).get(_board_url(entry.pk)).status_code == 200
+    assert not any(
+        q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+        for q in warm1.captured_queries
+    )
+
+    # Добавляем ещё 5 обязательных подзадач и прогреваем
+    for i in range(5):
+        s = RequiredProjectTaskSubtaskTemplate.objects.create(
+            task_template=tpl,
+            text=f"Масштаб {i}",
+            position=10 + i,
+            created_by=admin_user,
+        )
+        s.activity_areas.add(board_case["area1"], board_case["area2"])
+    assert _client_for(board_case["member"]).get(_board_url(entry.pk)).status_code == 200
+
+    with CaptureQueriesContext(connection) as warm2:
+        assert _client_for(board_case["member"]).get(_board_url(entry.pk)).status_code == 200
+    assert len(warm2.captured_queries) == len(warm1.captured_queries)

@@ -27,6 +27,7 @@ class ProjectDashboardSubtaskDTO:
         self.id = subtask.pk
         self.text = subtask.text
         self.is_completed = subtask.is_completed
+        self.is_required = subtask.is_required
         self.completed_by = (
             serialize_workflow_author(subtask.completed_by)
             if subtask.completed_by_id is not None and subtask.completed_by is not None
@@ -44,6 +45,7 @@ class ProjectDashboardSubtaskDTO:
             "id": self.id,
             "text": self.text,
             "isCompleted": self.is_completed,
+            "isRequired": self.is_required,
             "completed_by": self.completed_by,
             "completed_at": self.completed_at,
             "can_toggle_completed": self.can_toggle_completed,

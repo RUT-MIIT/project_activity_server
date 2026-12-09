@@ -28,6 +28,7 @@ from workflow.models import (
     ProjectTaskComment,
     ProjectTaskEvent,
     ProjectTaskSubtask,
+    RequiredProjectTaskSubtaskTemplate,
     RequiredProjectTaskTemplate,
 )
 
@@ -523,6 +524,7 @@ def test_dashboard_my_tasks_filtering_sorting_and_subtasks(dashboard_case):
                 "id": sub1.pk,
                 "text": "Подзадача 1",
                 "isCompleted": False,
+                "isRequired": False,
                 "completed_by": None,
                 "completed_at": None,
                 "can_toggle_completed": True,
@@ -531,6 +533,7 @@ def test_dashboard_my_tasks_filtering_sorting_and_subtasks(dashboard_case):
                 "id": sub2.pk,
                 "text": "Подзадача 2",
                 "isCompleted": True,
+                "isRequired": False,
                 "completed_by": {
                     "id": member.pk,
                     "first_name": "Борис",
@@ -947,7 +950,67 @@ def test_dashboard_openapi_schema():
         "id",
         "text",
         "isCompleted",
+        "isRequired",
         "completed_by",
         "completed_at",
         "can_toggle_completed",
     }
+
+
+def test_dashboard_materializes_and_sorts_required_subtasks(dashboard_case):
+    entry = dashboard_case["entry"]
+    stage1 = dashboard_case["stage1"]
+    stage_set = dashboard_case["stage_set"]
+    captain = dashboard_case["captain"]
+    admin_user = dashboard_case["admin"]
+
+    tpl = RequiredProjectTaskTemplate.objects.create(
+        stage_set=stage_set,
+        stage=stage1,
+        title="Обязательная на дашборде",
+        description="Описание",
+        position=1,
+    )
+    RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Вторая обязательная",
+        position=2,
+        created_by=admin_user,
+    )
+    RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Первая обязательная",
+        position=1,
+        created_by=admin_user,
+    )
+
+    task = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=2,
+        created_by=None,
+        required_template=tpl,
+        title=tpl.title,
+        description=tpl.description,
+        is_required=True,
+    )
+    task.assignees.add(captain)
+    ProjectTaskSubtask.objects.create(
+        task=task,
+        author=captain,
+        text="Обычная подзадача",
+        is_required=False,
+    )
+
+    resp = _client_for(captain).get(_dashboard_url(entry.pk))
+    assert resp.status_code == 200
+    card = next(item for item in resp.data["my_tasks"] if item["id"] == task.pk)
+    assert [s["text"] for s in card["subtasks"]] == [
+        "Первая обязательная",
+        "Вторая обязательная",
+        "Обычная подзадача",
+    ]
+    assert [s["isRequired"] for s in card["subtasks"]] == [True, True, False]
+    assert card["subtasks_count"] == 3
+    assert card["completed_subtasks_count"] == 0
+    assert ProjectTaskEvent.objects.filter(task=task).count() == 0

@@ -22,6 +22,8 @@ from workflow.models import (
     ProjectTask,
     ProjectTaskEvent,
     ProjectTaskSubtask,
+    RequiredProjectTaskSubtaskTemplate,
+    RequiredProjectTaskTemplate,
     TaskStatus,
 )
 from workflow.services.task_subtask_service import ProjectTaskSubtaskService
@@ -882,6 +884,7 @@ def test_subtasks_openapi_schema():
         "task_id",
         "text",
         "isCompleted",
+        "isRequired",
         "completed_by",
         "completed_at",
         "assignee_ids",
@@ -903,3 +906,215 @@ def test_subtasks_openapi_schema():
         kind_schema = components[kind_schema["$ref"].rsplit("/", 1)[-1]]
     event_kind_enum = set(kind_schema["enum"])
     assert {"subtask_created", "subtask_updated", "subtask_deleted"} <= event_kind_enum
+
+
+def test_required_subtasks_materialization_permissions_sorting_and_status_independence(
+    subtasks_case,
+):
+    entry = subtasks_case["entry"]
+    stage = subtasks_case["stage"]
+    stage_set = entry.project_stage_set
+    admin_user = subtasks_case["admin"]
+
+    tpl = RequiredProjectTaskTemplate.objects.create(
+        stage_set=stage_set,
+        stage=stage,
+        title="Обязательная задача из шаблона",
+        description="Описание",
+        position=1,
+    )
+    sub_tpl2 = RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Вторая по позиции",
+        position=2,
+        is_active=True,
+        created_by=admin_user,
+    )
+    sub_tpl1 = RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Первая по позиции",
+        position=1,
+        is_active=True,
+        created_by=admin_user,
+    )
+    sub_tpl1.activity_areas.add(subtasks_case["area1"], subtasks_case["area2"])
+    RequiredProjectTaskSubtaskTemplate.objects.create(
+        task_template=tpl,
+        text="Неактивная подзадача",
+        position=3,
+        is_active=False,
+        created_by=admin_user,
+    )
+
+    task = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage,
+        status_id=1,
+        created_by=None,
+        required_template=tpl,
+        title=tpl.title,
+        description=tpl.description,
+        is_required=True,
+    )
+    task.assignees.add(subtasks_case["assignee"])
+
+    list_url = _subtasks_url(entry.pk, task.pk)
+
+    # Создаём пользовательскую подзадачу заранее — она должна идти после обязательных
+    user_sub = _client_for(subtasks_case["captain"]).post(
+        list_url, data={"text": "Пользовательский пункт"}, format="json"
+    )
+    assert user_sub.status_code == 201
+    assert user_sub.data["isRequired"] is False
+    assert user_sub.data["can_edit"] is True
+    assert user_sub.data["can_delete"] is True
+
+    # Также добавляем обязательную подзадачу с удалённым шаблоном (уходит в конец обязательных по id)
+    orphan_req_sub = ProjectTaskSubtask.objects.create(
+        task=task,
+        author=admin_user,
+        text="Обязательная без шаблона",
+        is_required=True,
+        required_template=None,
+    )
+
+    # Первый GET .../subtasks/ материализует шаблоны без записи subtask_created в историю
+    events_before = ProjectTaskEvent.objects.filter(
+        task=task, kind=ProjectTaskEvent.Kind.SUBTASK_CREATED
+    ).count()
+    resp = _client_for(subtasks_case["captain"]).get(list_url)
+    assert resp.status_code == 200
+    assert (
+        ProjectTaskEvent.objects.filter(
+            task=task, kind=ProjectTaskEvent.Kind.SUBTASK_CREATED
+        ).count()
+        == events_before
+    )
+
+    assert [item["text"] for item in resp.data] == [
+        "Первая по позиции",
+        "Вторая по позиции",
+        "Обязательная без шаблона",
+        "Пользовательский пункт",
+    ]
+    req_first = resp.data[0]
+    assert req_first["isRequired"] is True
+    assert req_first["isCompleted"] is False
+    assert req_first["author"]["id"] == admin_user.pk
+    assert req_first["activity_area_ids"] == sorted(
+        [subtasks_case["area1"].pk, subtasks_case["area2"].pk]
+    )
+    assert req_first["assignee_ids"] == []
+
+    # Проверка прав и флагов на обязательной подзадаче для всех ролей
+    for role_key in ("admin", "cpds", "mentor", "captain", "assignee"):
+        role_list = _client_for(subtasks_case[role_key]).get(list_url).data
+        assert role_list[0]["can_edit"] is False, role_key
+        assert role_list[0]["can_delete"] is False, role_key
+        assert role_list[0]["can_toggle_completed"] is True, role_key
+        assert role_list[-1]["can_edit"] is True, role_key
+        assert role_list[-1]["can_delete"] is True, role_key
+
+    for denied_role in ("author", "teammate", "validator"):
+        role_list = _client_for(subtasks_case[denied_role]).get(list_url).data
+        assert role_list[0]["can_edit"] is False, denied_role
+        assert role_list[0]["can_delete"] is False, denied_role
+        assert role_list[0]["can_toggle_completed"] is False, denied_role
+
+    req_detail = _subtask_detail_url(entry.pk, task.pk, req_first["id"])
+
+    # Запрещено менять text, assignee_ids, activity_area_ids и удалять обязательную подзадачу даже admin/cpds/mentor/captain
+    for role_key in ("admin", "cpds", "mentor", "captain", "assignee"):
+        client = _client_for(subtasks_case[role_key])
+        for forbidden_payload in (
+            {"text": "Новый текст"},
+            {"assignee_ids": [subtasks_case["assignee"].pk]},
+            {"activity_area_ids": [subtasks_case["area1"].pk]},
+            {"isCompleted": True, "text": "Вместе с текстом"},
+        ):
+            r = client.patch(req_detail, data=forbidden_payload, format="json")
+            assert r.status_code == 403, (role_key, forbidden_payload)
+        assert client.delete(req_detail).status_code == 403, role_key
+
+    # Рядовой участник без назначения и валидатор не могут переключать чекбокс обязательной подзадачи
+    for denied_role in ("author", "teammate", "validator", "outsider"):
+        assert (
+            _client_for(subtasks_case[denied_role])
+            .patch(req_detail, data={"isCompleted": True}, format="json")
+            .status_code
+            == 403
+        )
+
+    # Уполномоченные роли могут переключать isCompleted, фиксируется история, и {} идемпотентен
+    toggle_on = _client_for(subtasks_case["assignee"]).patch(
+        req_detail, data={"isCompleted": True}, format="json"
+    )
+    assert toggle_on.status_code == 200
+    assert toggle_on.data["isCompleted"] is True
+    assert toggle_on.data["isRequired"] is True
+    assert toggle_on.data["can_edit"] is False
+    assert toggle_on.data["can_delete"] is False
+    assert toggle_on.data["completed_by"]["id"] == subtasks_case["assignee"].pk
+
+    idem = _client_for(subtasks_case["captain"]).patch(req_detail, data={}, format="json")
+    assert idem.status_code == 200
+    assert idem.data["updated_at"] == toggle_on.data["updated_at"]
+
+    toggle_off = _client_for(subtasks_case["captain"]).patch(
+        req_detail, data={"isCompleted": False}, format="json"
+    )
+    assert toggle_off.status_code == 200
+    assert toggle_off.data["isCompleted"] is False
+    assert toggle_off.data["completed_by"] is None
+
+    assert (
+        ProjectTaskEvent.objects.filter(
+            task=task, kind=ProjectTaskEvent.Kind.SUBTASK_UPDATED
+        ).count()
+        == 2
+    )
+
+    # Обычную подзадачу в этой же обязательной задаче можно редактировать и удалять
+    user_detail = _subtask_detail_url(entry.pk, task.pk, user_sub.data["id"])
+    assert (
+        _client_for(subtasks_case["captain"])
+        .patch(user_detail, data={"text": "Обновлённый пункт"}, format="json")
+        .status_code
+        == 200
+    )
+    assert _client_for(subtasks_case["captain"]).delete(user_detail).status_code == 204
+
+    # Невыполненные обязательные подзадачи не блокируют смену статуса основной задачи (в 3 и 4)
+    task_url = reverse(
+        "workflow:task-update",
+        kwargs={"team_semester_id": entry.pk, "task_id": task.pk},
+    )
+    assert (
+        _client_for(subtasks_case["captain"])
+        .patch(task_url, data={"status_id": 3}, format="json")
+        .status_code
+        == 200
+    )
+    assert (
+        _client_for(subtasks_case["mentor"])
+        .patch(task_url, data={"status_id": 4}, format="json")
+        .status_code
+        == 200
+    )
+
+    # Проверка отсутствия N+1 при GET .../subtasks/ для задачи с обязательными подзадачами
+    assert sub_tpl2.pk != orphan_req_sub.pk
+    with CaptureQueriesContext(connection) as small_ctx:
+        assert _client_for(subtasks_case["captain"]).get(list_url).status_code == 200
+    for i in range(10):
+        extra = RequiredProjectTaskSubtaskTemplate.objects.create(
+            task_template=tpl,
+            text=f"Доп {i}",
+            position=10 + i,
+            created_by=admin_user,
+        )
+        extra.activity_areas.add(subtasks_case["area1"])
+    assert _client_for(subtasks_case["captain"]).get(list_url).status_code == 200
+    with CaptureQueriesContext(connection) as large_ctx:
+        assert _client_for(subtasks_case["captain"]).get(list_url).status_code == 200
+    assert len(large_ctx.captured_queries) == len(small_ctx.captured_queries)

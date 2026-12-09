@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -72,6 +73,19 @@ class UpdateProjectTaskSubtaskInputDTO:
         )
 
 
+def subtask_sort_key(subtask: ProjectTaskSubtask) -> tuple[int, int, int]:
+    """Сортирует подзадачи: обязательные по (position шаблона, id), затем обычные по id."""
+    if subtask.is_required:
+        template_position = (
+            subtask.required_template.position
+            if subtask.required_template_id is not None
+            and subtask.required_template is not None
+            else sys.maxsize
+        )
+        return (0, template_position, subtask.pk)
+    return (1, 0, subtask.pk)
+
+
 class ProjectTaskSubtaskDTO:
     """DTO ответа с данными подзадачи."""
 
@@ -89,6 +103,7 @@ class ProjectTaskSubtaskDTO:
         self.task_id = subtask.task_id
         self.text = subtask.text
         self.is_completed = subtask.is_completed
+        self.is_required = subtask.is_required
         self.completed_by = (
             serialize_workflow_author(subtask.completed_by)
             if subtask.completed_by_id is not None and subtask.completed_by is not None
@@ -121,8 +136,8 @@ class ProjectTaskSubtaskDTO:
             if can_manage is not None
             else can_manage_project_task_subtasks(actor, subtask.task)
         )
-        self.can_edit = has_manage_access
-        self.can_delete = has_manage_access
+        self.can_edit = False if subtask.is_required else has_manage_access
+        self.can_delete = False if subtask.is_required else has_manage_access
         self.can_toggle_completed = (
             can_toggle
             if can_toggle is not None
@@ -135,6 +150,7 @@ class ProjectTaskSubtaskDTO:
             "task_id": self.task_id,
             "text": self.text,
             "isCompleted": self.is_completed,
+            "isRequired": self.is_required,
             "completed_by": self.completed_by,
             "completed_at": self.completed_at,
             "assignee_ids": self.assignee_ids,
