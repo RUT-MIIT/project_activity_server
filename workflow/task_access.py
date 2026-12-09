@@ -19,6 +19,7 @@ from workflow.domain.task_access import (
     can_view_project_task_artifacts,
     can_view_project_task_comments,
     can_view_project_task_subtasks,
+    can_view_workflow_team_info,
 )
 
 __all__ = [
@@ -40,4 +41,5 @@ __all__ = [
     "can_view_project_task_artifacts",
     "can_view_project_task_comments",
     "can_view_project_task_subtasks",
+    "can_view_workflow_team_info",
 ]

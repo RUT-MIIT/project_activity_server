@@ -23,6 +23,7 @@ from workflow.views import (
     WorkflowEventDetailUpdateView,
     WorkflowEventFileDownloadView,
     WorkflowEventListCreateView,
+    WorkflowTeamInfoView,
 )
 
 app_name = "workflow"
@@ -37,6 +38,11 @@ urlpatterns = [
         "events/<int:event_id>/file/download/",
         WorkflowEventFileDownloadView.as_view(),
         name="event-file-download",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/",
+        WorkflowTeamInfoView.as_view(),
+        name="team-detail",
     ),
     path(
         "team-semesters/<int:team_semester_id>/events/",

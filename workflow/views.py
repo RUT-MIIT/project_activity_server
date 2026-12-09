@@ -11,6 +11,7 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from teams.models import TeamSemester, TeamSemesterMember
 from workflow.constants import (
     TEAM_ACTIVITY_DEFAULT_PAGE_SIZE,
     TEAM_ACTIVITY_MAX_PAGE_SIZE,
@@ -62,6 +63,7 @@ from workflow.services.task_dashboard_service import ProjectTaskDashboardService
 from workflow.services.task_history_service import ProjectTaskHistoryService
 from workflow.services.task_service import ProjectTaskService
 from workflow.services.task_subtask_service import ProjectTaskSubtaskService
+from workflow.services.team_info_service import WorkflowTeamInfoService
 
 _PROJECT_TASK_RESPONSE_SCHEMA = inline_serializer(
     name="ProjectTask",
@@ -253,6 +255,96 @@ _WORKFLOW_EVENT_DETAIL_SCHEMA = inline_serializer(
         "created_at": serializers.DateTimeField(),
         "updated_at": serializers.DateTimeField(),
         "can_edit": serializers.BooleanField(),
+    },
+)
+
+_WORKFLOW_TEAM_PROJECT_SCHEMA = inline_serializer(
+    name="WorkflowTeamProject",
+    allow_null=True,
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(allow_null=True),
+        "applicationKind": serializers.CharField(),
+        "customerType": serializers.CharField(),
+        "caseDescription": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_TEAM_SEMESTER_SCHEMA = inline_serializer(
+    name="WorkflowTeamSemester",
+    fields={
+        "id": serializers.IntegerField(),
+        "code": serializers.CharField(),
+        "name": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_TEAM_STUDY_GROUP_SCHEMA = inline_serializer(
+    name="WorkflowTeamStudyGroup",
+    allow_null=True,
+    fields={
+        "id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+        "institute": inline_serializer(
+            name="WorkflowTeamInstitute",
+            fields={
+                "code": serializers.CharField(),
+                "name": serializers.CharField(),
+            },
+        ),
+    },
+)
+
+_WORKFLOW_TEAM_MEMBER_SCHEMA = inline_serializer(
+    name="WorkflowTeamMember",
+    fields={
+        "id": serializers.IntegerField(),
+        "full_name": serializers.CharField(),
+        "first_name": serializers.CharField(),
+        "last_name": serializers.CharField(),
+        "middle_name": serializers.CharField(),
+        "role": serializers.ChoiceField(choices=TeamSemesterMember.Role.values),
+        "study_group": inline_serializer(
+            name="WorkflowTeamMemberStudyGroup",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "name": serializers.CharField(),
+            },
+        ),
+    },
+)
+
+_WORKFLOW_TEAM_MENTOR_SCHEMA = inline_serializer(
+    name="WorkflowTeamMentor",
+    fields={
+        "id": serializers.IntegerField(),
+        "full_name": serializers.CharField(),
+        "first_name": serializers.CharField(),
+        "last_name": serializers.CharField(),
+        "middle_name": serializers.CharField(),
+        "email": serializers.EmailField(),
+        "position": serializers.CharField(),
+        "academic_degree": serializers.CharField(),
+        "academic_title": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_TEAM_INFO_SCHEMA = inline_serializer(
+    name="WorkflowTeamInfo",
+    fields={
+        "id": serializers.IntegerField(),
+        "team_id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+        "description": serializers.CharField(),
+        "status": serializers.ChoiceField(choices=TeamSemester.Status.values),
+        "is_captain": serializers.BooleanField(),
+        "has_project": serializers.BooleanField(),
+        "project": _WORKFLOW_TEAM_PROJECT_SCHEMA,
+        "semester": _WORKFLOW_TEAM_SEMESTER_SCHEMA,
+        "study_group": _WORKFLOW_TEAM_STUDY_GROUP_SCHEMA,
+        "members": type(_WORKFLOW_TEAM_MEMBER_SCHEMA)(many=True),
+        "mentors": type(_WORKFLOW_TEAM_MENTOR_SCHEMA)(many=True),
     },
 )
 
@@ -578,6 +670,96 @@ _WORKFLOW_EVENT_DETAIL_SCHEMA = inline_serializer(
     },
 )
 
+_WORKFLOW_TEAM_PROJECT_SCHEMA = inline_serializer(
+    name="WorkflowTeamProject",
+    allow_null=True,
+    fields={
+        "id": serializers.IntegerField(),
+        "title": serializers.CharField(allow_null=True),
+        "applicationKind": serializers.CharField(),
+        "customerType": serializers.CharField(),
+        "caseDescription": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_TEAM_SEMESTER_SCHEMA = inline_serializer(
+    name="WorkflowTeamSemester",
+    fields={
+        "id": serializers.IntegerField(),
+        "code": serializers.CharField(),
+        "name": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_TEAM_STUDY_GROUP_SCHEMA = inline_serializer(
+    name="WorkflowTeamStudyGroup",
+    allow_null=True,
+    fields={
+        "id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+        "institute": inline_serializer(
+            name="WorkflowTeamInstitute",
+            fields={
+                "code": serializers.CharField(),
+                "name": serializers.CharField(),
+            },
+        ),
+    },
+)
+
+_WORKFLOW_TEAM_MEMBER_SCHEMA = inline_serializer(
+    name="WorkflowTeamMember",
+    fields={
+        "id": serializers.IntegerField(),
+        "full_name": serializers.CharField(),
+        "first_name": serializers.CharField(),
+        "last_name": serializers.CharField(),
+        "middle_name": serializers.CharField(),
+        "role": serializers.ChoiceField(choices=TeamSemesterMember.Role.values),
+        "study_group": inline_serializer(
+            name="WorkflowTeamMemberStudyGroup",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "name": serializers.CharField(),
+            },
+        ),
+    },
+)
+
+_WORKFLOW_TEAM_MENTOR_SCHEMA = inline_serializer(
+    name="WorkflowTeamMentor",
+    fields={
+        "id": serializers.IntegerField(),
+        "full_name": serializers.CharField(),
+        "first_name": serializers.CharField(),
+        "last_name": serializers.CharField(),
+        "middle_name": serializers.CharField(),
+        "email": serializers.EmailField(),
+        "position": serializers.CharField(),
+        "academic_degree": serializers.CharField(),
+        "academic_title": serializers.CharField(),
+    },
+)
+
+_WORKFLOW_TEAM_INFO_SCHEMA = inline_serializer(
+    name="WorkflowTeamInfo",
+    fields={
+        "id": serializers.IntegerField(),
+        "team_id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+        "description": serializers.CharField(),
+        "status": serializers.ChoiceField(choices=TeamSemester.Status.values),
+        "is_captain": serializers.BooleanField(),
+        "has_project": serializers.BooleanField(),
+        "project": _WORKFLOW_TEAM_PROJECT_SCHEMA,
+        "semester": _WORKFLOW_TEAM_SEMESTER_SCHEMA,
+        "study_group": _WORKFLOW_TEAM_STUDY_GROUP_SCHEMA,
+        "members": type(_WORKFLOW_TEAM_MEMBER_SCHEMA)(many=True),
+        "mentors": type(_WORKFLOW_TEAM_MENTOR_SCHEMA)(many=True),
+    },
+)
+
 
 @contextmanager
 def _map_domain_errors():
@@ -602,6 +784,22 @@ class ActivityAreaListView(ListAPIView):
     queryset = ActivityArea.objects.all()
     serializer_class = ActivityAreaSerializer
     pagination_class = None
+
+
+class WorkflowTeamInfoView(GenericAPIView):
+    serializer_class = type(_WORKFLOW_TEAM_INFO_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: _WORKFLOW_TEAM_INFO_SCHEMA})
+    def get(self, request, team_semester_id):
+        with _map_domain_errors():
+            team_dto = WorkflowTeamInfoService().get_team_info(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+            )
+
+        return Response(team_dto.to_dict(), status=status.HTTP_200_OK)
 
 
 class ProjectTaskBoardView(GenericAPIView):
