@@ -83,6 +83,57 @@ class StudentShowcaseTrackDTO:
         }
 
 
+class TeamProjectPublicDTO:
+    """Витринные данные проекта команды (без контактов и счётчиков записи)."""
+
+    def __init__(self, application: ProjectApplication, *, track_id: int | None):
+        self.id = application.id
+        self.title = application.title or ""
+        self.application_kind = application.application_kind
+        self.customer_type = application.customer_type
+        self.case_description = application.case_description
+        self.company = application.company
+        self.problem_holder = application.problem_holder or ""
+        self.goal = application.goal
+        self.barrier = application.barrier
+        self.existing_solutions = application.existing_solutions
+        self.context = application.context or ""
+        self.stakeholders = application.stakeholders
+        self.project_level = application.project_level
+        self.tags = [_tag_brief(tag) for tag in application.tags.all()]
+        self.recommended_teams_count = application.recommended_teams_count
+        self.min_team_members = application.min_team_members
+        self.max_team_members = application.max_team_members
+        self.is_continuing = application.is_continuing
+        self.is_competitive_selection = application.is_competitive_selection
+        self.track_id = track_id
+
+    def to_dict(self) -> dict[str, Any]:
+        """Преобразует DTO в словарь для API."""
+        return {
+            "id": self.id,
+            "title": self.title,
+            "application_kind": self.application_kind,
+            "customer_type": self.customer_type,
+            "case_description": self.case_description,
+            "company": self.company,
+            "problem_holder": self.problem_holder,
+            "goal": self.goal,
+            "barrier": self.barrier,
+            "existing_solutions": self.existing_solutions,
+            "context": self.context,
+            "stakeholders": self.stakeholders,
+            "project_level": self.project_level,
+            "tags": self.tags,
+            "recommended_teams_count": self.recommended_teams_count,
+            "min_team_members": self.min_team_members,
+            "max_team_members": self.max_team_members,
+            "is_continuing": self.is_continuing,
+            "is_competitive_selection": self.is_competitive_selection,
+            "track_id": self.track_id,
+        }
+
+
 class StudentShowcaseProjectDetailDTO:
     """Детали проекта для студента (без контактов)."""
 

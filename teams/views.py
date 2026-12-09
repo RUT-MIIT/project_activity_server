@@ -4,6 +4,8 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from accounts.models import Semester
+from showcase.dto.student_showcase import TeamProjectPublicDTO
+from teams.domain.team_project_access import can_view_team_project
 from teams.models import Team, TeamSemester, TeamSemesterMember
 from teams.permissions import TeamPermission, TeamSemesterPermission
 from teams.serializers import (
@@ -104,6 +106,31 @@ class TeamSemesterViewSet(viewsets.ModelViewSet):
         )
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
+
+    @decorators.action(detail=True, methods=["get"], url_path="project")
+    def project(self, request: Request, pk: int = None) -> Response:
+        """GET /api/teams/team-semesters/{id}/project/ — витринные данные проекта.
+
+        Доступно участникам, наставникам, ответственным института и admin/cpds.
+        Контакты заказчика и счётчики записи не возвращаются.
+        """
+        team_semester = self.get_object()
+        if not can_view_team_project(request.user, team_semester):
+            return Response(
+                {"error": "Недостаточно прав для просмотра проекта команды"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        application = team_semester.project_application
+        if application is None:
+            return Response(
+                {"error": "У команды не выбран проект"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            TeamProjectPublicDTO(
+                application, track_id=team_semester.project_track_id
+            ).to_dict()
+        )
 
     @decorators.action(detail=True, methods=["post"], url_path="members")
     def add_member(self, request: Request, pk: int = None) -> Response:
