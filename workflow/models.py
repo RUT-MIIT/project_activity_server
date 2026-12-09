@@ -16,6 +16,9 @@ class TaskStatus(models.Model):
     class Meta:
         ordering = ["id"]
 
+    def __str__(self) -> str:
+        return self.code
+
 
 class ActivityArea(models.Model):
     id = models.PositiveIntegerField(primary_key=True)
@@ -24,6 +27,9 @@ class ActivityArea(models.Model):
 
     class Meta:
         ordering = ["id"]
+
+    def __str__(self) -> str:
+        return self.title
 
 
 class ProjectStage(models.Model):
@@ -187,15 +193,29 @@ class RequiredProjectTaskSubtaskTemplate(models.Model):
 
 
 class ProjectTask(models.Model):
-    team_semester = models.ForeignKey("teams.TeamSemester", on_delete=models.CASCADE, related_name="project_tasks")
-    stage = models.ForeignKey(ProjectStage, on_delete=models.PROTECT)
-    status = models.ForeignKey(TaskStatus, on_delete=models.PROTECT)
+    team_semester = models.ForeignKey(
+        "teams.TeamSemester",
+        on_delete=models.CASCADE,
+        related_name="project_tasks",
+        verbose_name="Команда в семестре",
+    )
+    stage = models.ForeignKey(
+        ProjectStage,
+        on_delete=models.PROTECT,
+        verbose_name="Этап",
+    )
+    status = models.ForeignKey(
+        TaskStatus,
+        on_delete=models.PROTECT,
+        verbose_name="Статус",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name="+",
         null=True,
         blank=True,
+        verbose_name="Создатель",
     )
     required_template = models.ForeignKey(
         RequiredProjectTaskTemplate,
@@ -203,16 +223,29 @@ class ProjectTask(models.Model):
         null=True,
         blank=True,
         related_name="created_tasks",
+        verbose_name="Шаблон обязательной задачи",
     )
-    title = models.CharField(max_length=255)
-    description = models.TextField()
-    start_date = models.DateField(null=True, blank=True)
-    due_date = models.DateField(null=True, blank=True)
-    assignees = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name="+", blank=True)
-    activity_areas = models.ManyToManyField(ActivityArea, related_name="+")
-    is_required = models.BooleanField(default=False)
+    title = models.CharField("Название", max_length=255)
+    description = models.TextField("Описание")
+    start_date = models.DateField("Дата начала", null=True, blank=True)
+    due_date = models.DateField("Срок выполнения", null=True, blank=True)
+    assignees = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="+",
+        blank=True,
+        verbose_name="Исполнители",
+    )
+    activity_areas = models.ManyToManyField(
+        ActivityArea,
+        related_name="+",
+        blank=True,
+        verbose_name="Сферы деятельности",
+    )
+    is_required = models.BooleanField("Обязательная", default=False)
 
     class Meta:
+        verbose_name = "Задача команды"
+        verbose_name_plural = "Задачи команд"
         constraints = [
             models.UniqueConstraint(
                 fields=["team_semester", "required_template"],
@@ -226,6 +259,15 @@ class ProjectTask(models.Model):
                 name="workflow_task_team_sem_order",
             ),
         ]
+
+    def clean(self) -> None:
+        if self.start_date and self.due_date and self.due_date < self.start_date:
+            raise ValidationError(
+                {"due_date": "Дата окончания должна быть не раньше даты начала."}
+            )
+
+    def __str__(self) -> str:
+        return self.title
 
 
 class ProjectTaskSubtask(models.Model):

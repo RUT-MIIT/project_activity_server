@@ -1,4 +1,7 @@
+from contextlib import suppress
+
 from django.contrib import admin
+from django.db import transaction
 from django.forms import BaseInlineFormSet, ModelForm
 
 from workflow.domain.event_rules import compute_event_status
@@ -8,6 +11,8 @@ from workflow.models import (
     ProjectStage,
     ProjectStageSet,
     ProjectStageSetItem,
+    ProjectTask,
+    ProjectTaskArtifact,
     ProjectTaskSubtask,
     RequiredProjectTaskSubtaskTemplate,
     RequiredProjectTaskTemplate,
@@ -130,13 +135,120 @@ class RequiredProjectTaskTemplateAdmin(admin.ModelAdmin):
         formset.save_m2m()
 
 
+def _collect_artifact_files(task_ids: list[int]) -> list[tuple[object, str]]:
+    if not task_ids:
+        return []
+    artifacts = (
+        ProjectTaskArtifact.objects.filter(
+            task_id__in=task_ids,
+            type=ProjectTaskArtifact.Type.FILE,
+        )
+        .exclude(file="")
+        .exclude(file__isnull=True)
+        .only("id", "file")
+    )
+    return [
+        (artifact.file.storage, artifact.file.name)
+        for artifact in artifacts
+        if artifact.file and artifact.file.name
+    ]
+
+
+def _schedule_artifact_files_cleanup(
+    artifact_files: list[tuple[object, str]],
+) -> None:
+    if not artifact_files:
+        return
+
+    def _cleanup_files() -> None:
+        for storage, file_name in artifact_files:
+            with suppress(Exception):
+                storage.delete(file_name)
+
+    transaction.on_commit(_cleanup_files)
+
+
+class ProjectTaskSubtaskInline(admin.TabularInline):
+    model = ProjectTaskSubtask
+    fields = ("text", "is_required", "is_completed", "author")
+    readonly_fields = ("author",)
+    extra = 0
+    show_change_link = True
+    ordering = ("id",)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("author")
+
+
+@admin.register(ProjectTask)
+class ProjectTaskAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "title",
+        "team_semester",
+        "stage",
+        "status",
+        "is_required",
+        "due_date",
+        "created_by",
+    )
+    list_select_related = (
+        "team_semester__team",
+        "team_semester__semester",
+        "stage",
+        "status",
+        "created_by",
+    )
+    list_filter = ("team_semester__semester", "stage", "status", "is_required")
+    search_fields = (
+        "title",
+        "description",
+        "team_semester__team__name",
+        "created_by__email",
+        "created_by__last_name",
+    )
+    autocomplete_fields = (
+        "team_semester",
+        "stage",
+        "created_by",
+        "required_template",
+        "assignees",
+    )
+    filter_horizontal = ("activity_areas",)
+    inlines = (ProjectTaskSubtaskInline,)
+    ordering = ("-id",)
+
+    def save_formset(self, request, form, formset, change):
+        instances = formset.save(commit=False)
+        for obj in formset.deleted_objects:
+            obj.delete()
+        for obj in instances:
+            if isinstance(obj, ProjectTaskSubtask) and not obj.author_id:
+                obj.author = request.user
+            obj.save()
+        formset.save_m2m()
+
+    def delete_model(self, request, obj):
+        artifact_files = _collect_artifact_files([obj.pk])
+        super().delete_model(request, obj)
+        _schedule_artifact_files_cleanup(artifact_files)
+
+    def delete_queryset(self, request, queryset):
+        task_ids = list(queryset.values_list("pk", flat=True))
+        artifact_files = _collect_artifact_files(task_ids)
+        super().delete_queryset(request, queryset)
+        _schedule_artifact_files_cleanup(artifact_files)
+
+
 @admin.register(ProjectTaskSubtask)
 class ProjectTaskSubtaskAdmin(admin.ModelAdmin):
     list_display = ("text", "task", "is_required", "is_completed", "author", "created_at")
+    list_select_related = ("task", "author")
     list_filter = ("is_required", "is_completed")
     search_fields = ("text", "task__title", "author__email", "author__last_name")
     filter_horizontal = ("assignees", "activity_areas")
-    raw_id_fields = ("task", "author", "completed_by", "required_template")
+    autocomplete_fields = ("task",)
+    raw_id_fields = ("author", "completed_by", "required_template")
     ordering = ("-id",)
 
 
