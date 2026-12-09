@@ -3,7 +3,8 @@ from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, transaction
+from django.db.models.query import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
@@ -20,12 +21,16 @@ from workflow.models import (
     ProjectStage,
     ProjectStageSet,
     ProjectTask,
+    ProjectTaskComment,
     ProjectTaskEvent,
     ProjectTaskSubtask,
     RequiredProjectTaskSubtaskTemplate,
     RequiredProjectTaskTemplate,
     TaskStatus,
 )
+from workflow.repositories.comment_repository import WorkflowTaskCommentRepository
+from workflow.repositories.subtask_repository import WorkflowTaskSubtaskRepository
+from workflow.repositories.task_repository import WorkflowTaskRepository
 from workflow.services.task_subtask_service import ProjectTaskSubtaskService
 from workflow.task_access import (
     can_create_project_task_subtask,
@@ -1118,3 +1123,82 @@ def test_required_subtasks_materialization_permissions_sorting_and_status_indepe
     with CaptureQueriesContext(connection) as large_ctx:
         assert _client_for(subtasks_case["captain"]).get(list_url).status_code == 200
     assert len(large_ctx.captured_queries) == len(small_ctx.captured_queries)
+
+
+@pytest.mark.django_db
+def test_workflow_select_for_update_with_select_related_uses_of_self(
+    subtasks_case, monkeypatch
+):
+    entry = subtasks_case["entry"]
+    task = subtasks_case["regular_task"]
+    captain = subtasks_case["captain"]
+
+    subtask = ProjectTaskSubtask.objects.create(
+        task=task,
+        author=captain,
+        text="Проверить блокировку строки",
+    )
+    comment = ProjectTaskComment.objects.create(
+        task=task,
+        author=captain,
+        text="Комментарий для проверки",
+    )
+
+    recorded_calls: list[tuple[type, object]] = []
+    original_select_for_update = QuerySet.select_for_update
+
+    def spy_select_for_update(self, *args, **kwargs):
+        recorded_calls.append((self.model, kwargs.get("of")))
+        return original_select_for_update(self, *args, **kwargs)
+
+    monkeypatch.setattr(QuerySet, "select_for_update", spy_select_for_update)
+
+    detail_url = _subtask_detail_url(entry.pk, task.pk, subtask.pk)
+    resp = _client_for(captain).patch(
+        detail_url,
+        data={"isCompleted": True},
+        format="json",
+    )
+    assert resp.status_code == 200
+    assert resp.data["isCompleted"] is True
+
+    # Проверяем, что queryset с nullable LEFT OUTER JOIN на required_template использует of=("self",)
+    subtask_qs = (
+        ProjectTaskSubtask.objects.select_for_update(of=("self",))
+        .select_related("task", "task__team_semester", "author", "required_template")
+        .filter(pk=subtask.pk, task_id=task.pk, task__team_semester_id=entry.pk)
+    )
+    assert subtask_qs.query.select_for_update is True
+    assert subtask_qs.query.select_for_update_of == ("self",)
+
+    with transaction.atomic():
+        locked_subtask = WorkflowTaskSubtaskRepository().get_subtask_for_update(
+            subtask_id=subtask.pk,
+            task_id=task.pk,
+            team_semester_id=entry.pk,
+        )
+        assert locked_subtask is not None
+        assert locked_subtask.pk == subtask.pk
+
+        locked_comment = WorkflowTaskCommentRepository().get_comment_for_update(
+            comment_id=comment.pk,
+            task_id=task.pk,
+            team_semester_id=entry.pk,
+        )
+        assert locked_comment is not None
+        assert locked_comment.pk == comment.pk
+
+        locked_task = WorkflowTaskRepository().get_task_with_team_semester_for_update(
+            task.pk, entry.pk
+        )
+        assert locked_task is not None
+        assert locked_task.pk == task.pk
+
+    target_models = {ProjectTaskSubtask, ProjectTaskComment, ProjectTask}
+    model_calls = [
+        (model, of_arg)
+        for model, of_arg in recorded_calls
+        if model in target_models
+    ]
+    assert {model for model, _ in model_calls} == target_models
+    assert all(of_arg == ("self",) for _, of_arg in model_calls)

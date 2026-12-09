@@ -22,6 +22,7 @@ from .models import (
     ProjectTrackApplication,
     ProjectTrackGroup,
     Tag,
+    TeamProjectFavorite,
 )
 
 _XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -386,3 +387,16 @@ class ProjectTrackAdmin(admin.ModelAdmin):
             .select_related("semester", "department", "author")
             .prefetch_related("group_links", "application_links")
         )
+
+
+@admin.register(TeamProjectFavorite)
+class TeamProjectFavoriteAdmin(admin.ModelAdmin):
+    list_display = ("project_application", "team_semester", "created_by", "created_at")
+    list_filter = ("team_semester__semester",)
+    search_fields = (
+        "project_application__title",
+        "team_semester__team__name",
+        "created_by__email",
+    )
+    raw_id_fields = ("team_semester", "project_application", "created_by")
+    readonly_fields = ("created_at",)

@@ -15,6 +15,7 @@ from showcase.models import (
     ProjectTrackApplication,
     ProjectTrackGroup,
     Tag,
+    TeamProjectFavorite,
 )
 from teams.models import (
     Direction,
@@ -400,6 +401,36 @@ class TestMentorShowcaseViewSet:
         projects = {p["id"]: p for p in tracks[setup["track1"].id]["projects"]}
         assert projects[setup["app1"].id]["enrolledTeamsCount"] == 1
         assert projects[setup["app2"].id]["enrolledTeamsCount"] == 0
+
+    def test_favorites_count_displayed_for_mentor(
+        self, api_client: APIClient, mentor_showcase_setup
+    ) -> None:
+        setup = mentor_showcase_setup
+        ts = _create_assembled_team(
+            group=setup["group"],
+            semester=setup["semester"],
+            track=setup["track1"],
+            captain=setup["captain"],
+            name="Alpha",
+            members=[setup["member"]],
+        )
+        TeamProjectFavorite.objects.create(
+            team_semester=ts,
+            project_application=setup["app1"],
+            created_by=setup["captain"],
+        )
+
+        api_client.force_authenticate(user=setup["mentor"])
+        response = api_client.get(
+            f"{_showcase_url(setup['group'].id)}?semester_id={setup['semester'].id}"
+        )
+        assert response.status_code == 200
+        tracks = {t["id"]: t for t in response.data}
+        projects = {p["id"]: p for p in tracks[setup["track1"].id]["projects"]}
+        assert projects[setup["app1"].id]["favoritesCount"] == 1
+        assert projects[setup["app1"].id]["isFavorite"] is False
+        assert projects[setup["app2"].id]["favoritesCount"] == 0
+        assert projects[setup["app2"].id]["isFavorite"] is False
 
     def test_matches_student_showcase_for_same_group(
         self, api_client: APIClient, mentor_showcase_setup

@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.contrib import admin
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -17,6 +18,7 @@ from showcase.models import (
     ProjectTrackApplication,
     ProjectTrackGroup,
     Tag,
+    TeamProjectFavorite,
 )
 from teams.models import (
     Direction,
@@ -790,3 +792,283 @@ class TestStudentShowcaseEnroll:
         response = api_client.post(f"{BASE}/projects/{app.id}/enroll/")
         assert response.status_code == 400
         assert "максимальное число команд" in response.data["error"]
+
+
+@pytest.mark.django_db
+class TestStudentShowcaseFavorites:
+    def test_captain_can_add_and_remove_favorite_idempotently_even_when_forming_or_enrolled(
+        self, api_client, showcase_setup, departments
+    ):
+        setup = showcase_setup
+        app = setup["app1"]
+        team = Team.objects.create(name="Forming Team", home_study_group=setup["group"])
+        ts = TeamSemester.objects.create(
+            team=team,
+            semester=setup["semester"],
+            captain=setup["captain"],
+            status=TeamSemester.Status.FORMING,
+            project_application=setup["app2"],
+        )
+        TeamSemesterMember.objects.create(
+            team_semester=ts,
+            user=setup["captain"],
+            role=TeamSemesterMember.Role.LEADER,
+        )
+        TeamSemesterMember.objects.create(
+            team_semester=ts,
+            user=setup["member"],
+            role=TeamSemesterMember.Role.MEMBER,
+        )
+
+        # Даже если окно записи закрыто — лайк всё равно разрешён
+        InstituteSemesterSettings.objects.update_or_create(
+            institute_id=setup["group"].institute_id,
+            semester=setup["semester"],
+            defaults={"closed_by_decision": True},
+        )
+
+        api_client.force_authenticate(user=setup["captain"])
+        fav_url = f"{BASE}/projects/{app.id}/favorite/"
+
+        # Добавление лайка
+        resp1 = api_client.post(fav_url)
+        assert resp1.status_code == 200
+        assert resp1.data == {
+            "projectId": app.id,
+            "isFavorite": True,
+            "favoritesCount": 1,
+        }
+        assert TeamEventLog.objects.filter(team_semester=ts).count() == 0
+        assert TeamProjectFavorite in admin.site._registry
+        fav_obj = TeamProjectFavorite.objects.get(
+            team_semester=ts, project_application=app
+        )
+        assert str(ts) in str(fav_obj)
+
+        # Повторный POST идемпотентен
+        resp2 = api_client.post(fav_url)
+        assert resp2.status_code == 200
+        assert resp2.data == {
+            "projectId": app.id,
+            "isFavorite": True,
+            "favoritesCount": 1,
+        }
+        assert TeamProjectFavorite.objects.filter(
+            team_semester=ts, project_application=app
+        ).count() == 1
+
+        # Обычный участник команды также видит isFavorite=True и favoritesCount=1
+        api_client.force_authenticate(user=setup["member"])
+        list_resp = api_client.get(f"{BASE}/")
+        assert list_resp.status_code == 200
+        track1_projects = {
+            p["id"]: p
+            for t in list_resp.data
+            if t["id"] == setup["track1"].id
+            for p in t["projects"]
+        }
+        assert track1_projects[app.id]["isFavorite"] is True
+        assert track1_projects[app.id]["favoritesCount"] == 1
+        assert track1_projects[setup["app2"].id]["isFavorite"] is False
+        assert track1_projects[setup["app2"].id]["favoritesCount"] == 0
+
+        detail_resp = api_client.get(f"{BASE}/projects/{app.id}/")
+        assert detail_resp.status_code == 200
+        assert detail_resp.data["is_favorite"] is True
+        assert detail_resp.data["favorites_count"] == 1
+
+        # Снятие лайка и повторный DELETE идемпотентны
+        api_client.force_authenticate(user=setup["captain"])
+        del1 = api_client.delete(fav_url)
+        assert del1.status_code == 200
+        assert del1.data == {
+            "projectId": app.id,
+            "isFavorite": False,
+            "favoritesCount": 0,
+        }
+        del2 = api_client.delete(fav_url)
+        assert del2.status_code == 200
+        assert del2.data == {
+            "projectId": app.id,
+            "isFavorite": False,
+            "favoritesCount": 0,
+        }
+        assert TeamEventLog.objects.filter(team_semester=ts).count() == 0
+
+    def test_favorites_count_across_teams_and_semester_isolation(
+        self, api_client, showcase_setup, other_group, departments, make_user
+    ):
+        setup = showcase_setup
+        app = setup["app1"]
+
+        # Команда 1 (текущего студента) и Команда 2 (другой группы, если проект в общем треке)
+        _create_assembled_team(
+            group=setup["group"],
+            semester=setup["semester"],
+            track=setup["track1"],
+            captain=setup["captain"],
+            name="Team 1",
+            members=[setup["member"]],
+        )
+
+        other_cap = make_user(role_code="student", email="fav-cap2@example.com")
+        other_cap.study_group = other_group
+        other_cap.save(update_fields=["study_group"])
+        ProjectTrackGroup.objects.create(
+            project_track=setup["track1"], study_group=other_group
+        )
+        _create_assembled_team(
+            group=other_group,
+            semester=setup["semester"],
+            track=setup["track1"],
+            captain=other_cap,
+            name="Team 2",
+        )
+
+        # Команда 3 в другом семестре — не должна попадать в счётчик первого семестра
+        other_sem = Semester.objects.create(code="s-other", name="Other", position=2)
+        other_sem_cap = make_user(role_code="student", email="fav-cap3@example.com")
+        other_sem_cap.study_group = setup["group"]
+        other_sem_cap.save(update_fields=["study_group"])
+        other_sem_track = _track(
+            name="Трек другого семестра",
+            semester=other_sem,
+            department=departments["child"],
+            author=setup["admin"],
+            group=setup["group"],
+            applications=[app],
+        )
+        _create_assembled_team(
+            group=setup["group"],
+            semester=other_sem,
+            track=other_sem_track,
+            captain=other_sem_cap,
+            name="Team Other Sem",
+        )
+
+        # Ставят лайк обе команды текущего семестра и команда другого семестра
+        api_client.force_authenticate(user=setup["captain"])
+        assert api_client.post(f"{BASE}/projects/{app.id}/favorite/").data["favoritesCount"] == 1
+
+        api_client.force_authenticate(user=other_cap)
+        r2 = api_client.post(f"{BASE}/projects/{app.id}/favorite/")
+        assert r2.status_code == 200
+        assert r2.data["favoritesCount"] == 2
+
+        api_client.force_authenticate(user=other_sem_cap)
+        r3 = api_client.post(
+            f"{BASE}/projects/{app.id}/favorite/?semester_id={other_sem.id}"
+        )
+        assert r3.status_code == 200
+        assert r3.data["favoritesCount"] == 1
+
+        # Студент без команды видит favoritesCount=2 в текущем семестре и isFavorite=False
+        solo = make_user(role_code="student", email="fav-solo@example.com")
+        solo.study_group = setup["group"]
+        solo.save(update_fields=["study_group"])
+        api_client.force_authenticate(user=solo)
+        solo_list = api_client.get(f"{BASE}/").data
+        solo_proj = next(
+            p
+            for t in solo_list
+            if t["id"] == setup["track1"].id
+            for p in t["projects"]
+            if p["id"] == app.id
+        )
+        assert solo_proj["isFavorite"] is False
+        assert solo_proj["favoritesCount"] == 2
+
+        solo_detail = api_client.get(f"{BASE}/projects/{app.id}/").data
+        assert solo_detail["is_favorite"] is False
+        assert solo_detail["favorites_count"] == 2
+
+    def test_favorite_access_control_and_errors(
+        self, api_client, showcase_setup, roles, make_user
+    ):
+        setup = showcase_setup
+        app = setup["app1"]
+        fav_url = f"{BASE}/projects/{app.id}/favorite/"
+
+        # 401 без токена
+        assert api_client.post(fav_url).status_code == 401
+        assert api_client.delete(fav_url).status_code == 401
+
+        # 403 не-студент / студент без группы
+        mentor = make_user(role_code="mentor", email="fav-mentor@example.com")
+        api_client.force_authenticate(user=mentor)
+        assert api_client.post(fav_url).status_code == 403
+
+        no_group_student = make_user(role_code="student", email="fav-nogrp@example.com")
+        api_client.force_authenticate(user=no_group_student)
+        assert api_client.post(fav_url).status_code == 403
+
+        # 400 студент без команды в семестре
+        api_client.force_authenticate(user=setup["captain"])
+        assert api_client.post(fav_url).status_code == 400
+        assert api_client.delete(fav_url).status_code == 400
+
+        # 403 обычный участник (не капитан)
+        _create_assembled_team(
+            group=setup["group"],
+            semester=setup["semester"],
+            track=setup["track1"],
+            captain=setup["captain"],
+            name="Team Perm",
+            members=[setup["member"]],
+        )
+        api_client.force_authenticate(user=setup["member"])
+        assert api_client.post(fav_url).status_code == 403
+        assert api_client.delete(fav_url).status_code == 403
+
+        # 404 чужой или несуществующий проект, 400 невалидный semester_id
+        api_client.force_authenticate(user=setup["captain"])
+        assert (
+            api_client.post(
+                f"{BASE}/projects/{setup['app_foreign'].id}/favorite/"
+            ).status_code
+            == 404
+        )
+        assert (
+            api_client.delete(f"{BASE}/projects/999999/favorite/").status_code == 404
+        )
+        assert (
+            api_client.post(f"{fav_url}?semester_id=bad").status_code == 400
+        )
+
+    def test_favorites_query_count_stable(
+        self, api_client, showcase_setup, departments, statuses, make_user
+    ):
+        setup = showcase_setup
+        ts = _create_assembled_team(
+            group=setup["group"],
+            semester=setup["semester"],
+            track=setup["track1"],
+            captain=setup["captain"],
+            name="Perf Team",
+            members=[setup["member"]],
+        )
+        api_client.force_authenticate(user=setup["captain"])
+        with CaptureQueriesContext(connection) as ctx_small:
+            assert api_client.get(f"{BASE}/").status_code == 200
+
+        for i in range(5):
+            extra_app = _approved_app(
+                semester=setup["semester"],
+                statuses=statuses,
+                departments=departments,
+                title=f"FavExtra{i}",
+                teams=1,
+            )
+            ProjectTrackApplication.objects.create(
+                project_track=setup["track1"],
+                project_application=extra_app,
+            )
+            TeamProjectFavorite.objects.create(
+                team_semester=ts,
+                project_application=extra_app,
+                created_by=setup["captain"],
+            )
+
+        with CaptureQueriesContext(connection) as ctx_large:
+            assert api_client.get(f"{BASE}/").status_code == 200
+        assert len(ctx_large.captured_queries) <= len(ctx_small.captured_queries) + 1

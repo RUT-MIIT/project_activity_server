@@ -98,3 +98,39 @@ class StudentShowcaseViewSet(viewsets.ViewSet):
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except PermissionError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+
+    @extend_schema(
+        tags=["showcase-student"],
+        parameters=[_SEMESTER_PARAM],
+        request=None,
+        summary="Витрина: добавить или убрать проект из избранного команды",
+    )
+    @action(
+        detail=False,
+        methods=["post", "delete"],
+        url_path=r"projects/(?P<project_id>\d+)/favorite",
+    )
+    def favorite(self, request: Request, project_id: int) -> Response:
+        """POST / DELETE /api/showcase/student-showcase/projects/{id}/favorite/."""
+        try:
+            service = StudentShowcaseService()
+            semester_id_raw = request.query_params.get("semester_id")
+            if request.method == "POST":
+                data = service.add_favorite(
+                    request.user,
+                    int(project_id),
+                    semester_id_raw,
+                )
+            else:
+                data = service.remove_favorite(
+                    request.user,
+                    int(project_id),
+                    semester_id_raw,
+                )
+            return Response(data)
+        except LookupError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except PermissionError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_403_FORBIDDEN)

@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from django.db import IntegrityError
 from django.db.models import Count, Prefetch
 
-from showcase.models import ProjectApplication, ProjectTrack, ProjectTrackApplication
+from showcase.models import (
+    ProjectApplication,
+    ProjectTrack,
+    ProjectTrackApplication,
+    TeamProjectFavorite,
+)
 from teams.models import TeamEventLog, TeamSemester, TeamSemesterMember
 
 
@@ -232,3 +238,98 @@ class StudentShowcaseRepository:
             text=log_text or f"Команда записана на проект «{title}»",
         )
         return team_semester
+
+    def map_favorites_counts(
+        self,
+        *,
+        semester_id: int,
+        application_ids: list[int],
+    ) -> dict[int, int]:
+        """Карта application_id → число команд, добавивших проект в избранное в семестре."""
+        if not application_ids:
+            return {}
+        rows = (
+            TeamProjectFavorite.objects.filter(
+                team_semester__semester_id=semester_id,
+                project_application_id__in=application_ids,
+            )
+            .values("project_application_id")
+            .annotate(favorites=Count("id"))
+        )
+        return {
+            int(row["project_application_id"]): int(row["favorites"]) for row in rows
+        }
+
+    def count_favorites(self, *, semester_id: int, application_id: int) -> int:
+        """Число команд, добавивших проект в избранное в семестре."""
+        return TeamProjectFavorite.objects.filter(
+            team_semester__semester_id=semester_id,
+            project_application_id=application_id,
+        ).count()
+
+    def get_user_team_semester_id(
+        self, *, user_id: int, semester_id: int
+    ) -> int | None:
+        """ID команды пользователя в семестре (без лишних JOIN)."""
+        return (
+            TeamSemester.objects.filter(
+                semester_id=semester_id,
+                members__user_id=user_id,
+            )
+            .values_list("id", flat=True)
+            .first()
+        )
+
+    def get_team_favorite_application_ids(
+        self,
+        *,
+        team_semester_id: int,
+        application_ids: list[int],
+    ) -> set[int]:
+        """Множество ID проектов из списка, добавленных командой в избранное."""
+        if not application_ids:
+            return set()
+        return set(
+            TeamProjectFavorite.objects.filter(
+                team_semester_id=team_semester_id,
+                project_application_id__in=application_ids,
+            ).values_list("project_application_id", flat=True)
+        )
+
+    def is_project_favorited_by_team(
+        self, *, team_semester_id: int, application_id: int
+    ) -> bool:
+        """Проверяет, добавила ли команда проект в избранное."""
+        return TeamProjectFavorite.objects.filter(
+            team_semester_id=team_semester_id,
+            project_application_id=application_id,
+        ).exists()
+
+    def add_favorite(
+        self,
+        *,
+        team_semester_id: int,
+        application_id: int,
+        actor_id: int,
+    ) -> None:
+        """Идемпотентно добавляет проект в избранное команды."""
+        try:
+            TeamProjectFavorite.objects.get_or_create(
+                team_semester_id=team_semester_id,
+                project_application_id=application_id,
+                defaults={"created_by_id": actor_id},
+            )
+        except IntegrityError:
+            pass
+
+    def remove_favorite(
+        self,
+        *,
+        team_semester_id: int,
+        application_id: int,
+    ) -> None:
+        """Идемпотентно удаляет проект из избранного команды."""
+        TeamProjectFavorite.objects.filter(
+            team_semester_id=team_semester_id,
+            project_application_id=application_id,
+        ).delete()

@@ -10,6 +10,7 @@ from accounts.models import Semester
 from showcase.domain.student_showcase import StudentShowcaseDomain
 from showcase.dto.student_showcase import (
     StudentShowcaseEnrollResultDTO,
+    StudentShowcaseFavoriteResultDTO,
     StudentShowcaseProjectDetailDTO,
     StudentShowcaseProjectListItemDTO,
     StudentShowcaseTrackDTO,
@@ -52,13 +53,24 @@ class StudentShowcaseService:
     def list_tracks(
         self, user: UserType, semester_id_raw: str | None = None
     ) -> list[dict]:
-        """Список треков группы студента с проектами и счётчиками записи."""
+        """Список треков группы студента с проектами и счётчиками записи и избранного."""
         group_id = self.domain.ensure_student_with_group(user)
         semester_id = self._resolve_semester_id(semester_id_raw)
-        return self.list_tracks_for_group(group_id, semester_id)
+        team_semester_id = self.repository.get_user_team_semester_id(
+            user_id=user.id, semester_id=semester_id
+        )
+        return self.list_tracks_for_group(
+            group_id, semester_id, team_semester_id=team_semester_id
+        )
 
-    def list_tracks_for_group(self, group_id: int, semester_id: int) -> list[dict]:
-        """Треки группы с проектами и enrolledTeamsCount (без проверки роли)."""
+    def list_tracks_for_group(
+        self,
+        group_id: int,
+        semester_id: int,
+        *,
+        team_semester_id: int | None = None,
+    ) -> list[dict]:
+        """Треки группы с проектами, enrolledTeamsCount и избранным."""
         tracks = self.repository.list_group_tracks_with_projects(
             group_id=group_id, semester_id=semester_id
         )
@@ -71,6 +83,18 @@ class StudentShowcaseService:
             semester_id=semester_id,
             application_ids=application_ids,
         )
+        favorites_map = self.repository.map_favorites_counts(
+            semester_id=semester_id,
+            application_ids=application_ids,
+        )
+        team_favorite_ids = (
+            self.repository.get_team_favorite_application_ids(
+                team_semester_id=team_semester_id,
+                application_ids=application_ids,
+            )
+            if team_semester_id is not None
+            else set()
+        )
 
         result: list[dict] = []
         for track in tracks:
@@ -78,9 +102,13 @@ class StudentShowcaseService:
             for link in track.application_links.all():
                 application = link.project_application
                 enrolled = enrolled_map.get(application.id, 0)
+                favorites = favorites_map.get(application.id, 0)
                 projects.append(
                     StudentShowcaseProjectListItemDTO(
-                        application, enrolled_teams_count=enrolled
+                        application,
+                        enrolled_teams_count=enrolled,
+                        favorites_count=favorites,
+                        is_favorite=application.id in team_favorite_ids,
                     ).to_dict()
                 )
             result.append(StudentShowcaseTrackDTO(track, projects).to_dict())
@@ -109,13 +137,22 @@ class StudentShowcaseService:
             semester_id=semester_id,
             application_id=application.id,
         )
+        favorites_count = self.repository.count_favorites(
+            semester_id=semester_id,
+            application_id=application.id,
+        )
 
         team_semester = self.repository.get_user_team_semester(
             user_id=user.id, semester_id=semester_id
         )
         can_enroll = False
+        is_favorite = False
         registration_open = self._is_institute_registration_open(user, semester_id)
         if team_semester is not None:
+            is_favorite = self.repository.is_project_favorited_by_team(
+                team_semester_id=team_semester.id,
+                application_id=application.id,
+            )
             members_count = len(list(team_semester.members.all()))
             can_enroll = self.domain.can_enroll(
                 is_captain=team_semester.captain_id == user.id,
@@ -136,6 +173,94 @@ class StudentShowcaseService:
             track_id=track_id,
             enrolled_teams_count=enrolled,
             can_enroll=can_enroll,
+            favorites_count=favorites_count,
+            is_favorite=is_favorite,
+        ).to_dict()
+
+    def _resolve_captain_favorite_context(
+        self,
+        *,
+        user: UserType,
+        project_id: int,
+        semester_id_raw: str | None = None,
+    ) -> tuple[int, int, int]:
+        """Проверяет права капитана и доступность проекта; (team_semester_id, app_id, semester_id)."""
+        group_id = self.domain.ensure_student_with_group(user)
+        semester_id = self._resolve_semester_id(semester_id_raw)
+        team_semester = self.repository.get_user_team_semester(
+            user_id=user.id, semester_id=semester_id
+        )
+        if team_semester is None:
+            raise ValueError("Вы не состоите в команде в этом семестре")
+        self.domain.ensure_is_captain(user, team_semester)
+
+        accessible = self.repository.get_accessible_project(
+            project_id=project_id,
+            group_id=group_id,
+            semester_id=semester_id,
+        )
+        if accessible is None:
+            raise LookupError(f"Проект с id={project_id} не найден")
+        application, _ = accessible
+        return team_semester.id, application.id, semester_id
+
+    @transaction.atomic
+    def add_favorite(
+        self,
+        user: UserType,
+        project_id: int,
+        semester_id_raw: str | None = None,
+    ) -> dict:
+        """Добавляет проект в избранное команды капитана (идемпотентно)."""
+        team_semester_id, application_id, semester_id = (
+            self._resolve_captain_favorite_context(
+                user=user,
+                project_id=project_id,
+                semester_id_raw=semester_id_raw,
+            )
+        )
+        self.repository.add_favorite(
+            team_semester_id=team_semester_id,
+            application_id=application_id,
+            actor_id=user.id,
+        )
+        favorites_count = self.repository.count_favorites(
+            semester_id=semester_id,
+            application_id=application_id,
+        )
+        return StudentShowcaseFavoriteResultDTO(
+            project_id=application_id,
+            is_favorite=True,
+            favorites_count=favorites_count,
+        ).to_dict()
+
+    @transaction.atomic
+    def remove_favorite(
+        self,
+        user: UserType,
+        project_id: int,
+        semester_id_raw: str | None = None,
+    ) -> dict:
+        """Убирает проект из избранного команды капитана (идемпотентно)."""
+        team_semester_id, application_id, semester_id = (
+            self._resolve_captain_favorite_context(
+                user=user,
+                project_id=project_id,
+                semester_id_raw=semester_id_raw,
+            )
+        )
+        self.repository.remove_favorite(
+            team_semester_id=team_semester_id,
+            application_id=application_id,
+        )
+        favorites_count = self.repository.count_favorites(
+            semester_id=semester_id,
+            application_id=application_id,
+        )
+        return StudentShowcaseFavoriteResultDTO(
+            project_id=application_id,
+            is_favorite=False,
+            favorites_count=favorites_count,
         ).to_dict()
 
     @transaction.atomic

@@ -39,6 +39,8 @@ GET /api/showcase/student-showcase/?semester_id=actual
         "company": "ООО Заказчик",
         "maxTeams": 3,
         "enrolledTeamsCount": 1,
+        "isFavorite": false,
+        "favoritesCount": 2,
         "minTeamMembers": 4,
         "maxTeamMembers": 7,
         "isContinuing": false,
@@ -56,6 +58,8 @@ GET /api/showcase/student-showcase/?semester_id=actual
 |------|----------|
 | `maxTeams` | Максимум команд на проект (`recommended_teams_count` заявки) |
 | `enrolledTeamsCount` | Сколько команд уже записалось на заявку **по всем трекам** |
+| `isFavorite` | Добавлен ли проект в избранное **командой** текущего студента в семестре (`false` вне команды) |
+| `favoritesCount` | Сколько разных команд добавили проект в избранное в семестре **по всем трекам** |
 | `minTeamMembers` / `maxTeamMembers` | Лимиты размера команды для проекта |
 | `isContinuing` | Продолжающийся проект |
 | `isCompetitiveSelection` | В проекте есть конкурсный отбор |
@@ -99,6 +103,8 @@ GET /api/showcase/student-showcase/projects/{projectId}/?semester_id=actual
   ],
   "recommended_teams_count": 3,
   "enrolled_teams_count": 1,
+  "is_favorite": false,
+  "favorites_count": 2,
   "min_team_members": 4,
   "max_team_members": 7,
   "is_continuing": false,
@@ -115,6 +121,8 @@ GET /api/showcase/student-showcase/projects/{projectId}/?semester_id=actual
 | `stakeholders` | Заинтересованные стороны |
 | `project_level` | Направление / уровень проекта |
 | `track_id` | Трек, к которому привязан проект |
+| `is_favorite` | Добавлен ли проект в избранное командой текущего студента в семестре |
+| `favorites_count` | Сколько разных команд добавили проект в избранное в семестре |
 | `can_enroll` | Можно ли **текущему** пользователю записать команду прямо сейчас |
 
 `can_enroll === true`, только если:
@@ -189,6 +197,42 @@ Body не нужен. Проект берётся из URL.
 ```json
 { "error": "Текст для пользователя" }
 ```
+
+---
+
+## 4. Избранное команды (лайки проектов)
+
+```http
+POST   /api/showcase/student-showcase/projects/{projectId}/favorite/?semester_id=actual
+DELETE /api/showcase/student-showcase/projects/{projectId}/favorite/?semester_id=actual
+```
+
+Оба метода **идемпотентны**. Body не нужен.
+
+Правила:
+- ставить/снимать лайк может только **капитан** команды в семестре (`TeamSemester`);
+- статус команды (`forming` / `assembled`), наличие уже выбранного проекта, окно регистрации института, размер команды и заполненность слотов **не блокируют** добавление/снятие лайка;
+- проект должен быть одобрен и входить в треки учебной группы студента в выбранном семестре;
+- лайк привязан к команде в семестре (`1` лайк на проект от команды), поэтому его видят все участники команды в `isFavorite` / `is_favorite`;
+- `favoritesCount` / `favorites_count` отражает общее число разных команд, лайкнувших проект в этом семестре по всем трекам.
+
+### Ответ `200`
+
+```json
+{
+  "projectId": 10,
+  "isFavorite": true,
+  "favoritesCount": 3
+}
+```
+
+### Ошибки
+
+| Код | Когда |
+|-----|--------|
+| `403` | Не студент / нет учебной группы / не капитан команды |
+| `400` | Не состоит в команде в семестре / некорректный `semester_id` |
+| `404` | Проект не найден или недоступен группе студента |
 
 ---
 

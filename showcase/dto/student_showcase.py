@@ -24,6 +24,8 @@ class StudentShowcaseProjectListItemDTO:
         application: ProjectApplication,
         *,
         enrolled_teams_count: int,
+        favorites_count: int = 0,
+        is_favorite: bool = False,
     ) -> None:
         self.id = application.id
         self.title = application.title or ""
@@ -33,6 +35,8 @@ class StudentShowcaseProjectListItemDTO:
         self.company = application.company
         self.max_teams = application.recommended_teams_count
         self.enrolled_teams_count = enrolled_teams_count
+        self.favorites_count = favorites_count
+        self.is_favorite = is_favorite
         self.min_team_members = application.min_team_members
         self.max_team_members = application.max_team_members
         self.is_continuing = application.is_continuing
@@ -50,6 +54,8 @@ class StudentShowcaseProjectListItemDTO:
             "company": self.company,
             "maxTeams": self.max_teams,
             "enrolledTeamsCount": self.enrolled_teams_count,
+            "isFavorite": self.is_favorite,
+            "favoritesCount": self.favorites_count,
             "minTeamMembers": self.min_team_members,
             "maxTeamMembers": self.max_team_members,
             "isContinuing": self.is_continuing,
@@ -87,6 +93,8 @@ class StudentShowcaseProjectDetailDTO:
         track_id: int,
         enrolled_teams_count: int,
         can_enroll: bool,
+        favorites_count: int = 0,
+        is_favorite: bool = False,
     ) -> None:
         self.id = application.id
         self.title = application.title or ""
@@ -104,6 +112,8 @@ class StudentShowcaseProjectDetailDTO:
         self.tags = [_tag_brief(tag) for tag in application.tags.all()]
         self.max_teams = application.recommended_teams_count
         self.enrolled_teams_count = enrolled_teams_count
+        self.favorites_count = favorites_count
+        self.is_favorite = is_favorite
         self.min_team_members = application.min_team_members
         self.max_team_members = application.max_team_members
         self.is_continuing = application.is_continuing
@@ -130,6 +140,8 @@ class StudentShowcaseProjectDetailDTO:
             "tags": self.tags,
             "recommended_teams_count": self.max_teams,
             "enrolled_teams_count": self.enrolled_teams_count,
+            "is_favorite": self.is_favorite,
+            "favorites_count": self.favorites_count,
             "min_team_members": self.min_team_members,
             "max_team_members": self.max_team_members,
             "is_continuing": self.is_continuing,
@@ -160,4 +172,27 @@ class StudentShowcaseEnrollResultDTO:
             "applicationKind": self.application_kind,
             "customerType": self.customer_type,
             "caseDescription": self.case_description,
+        }
+
+
+class StudentShowcaseFavoriteResultDTO:
+    """Результат добавления/снятия проекта в избранном команды."""
+
+    def __init__(
+        self,
+        *,
+        project_id: int,
+        is_favorite: bool,
+        favorites_count: int,
+    ) -> None:
+        self.project_id = project_id
+        self.is_favorite = is_favorite
+        self.favorites_count = favorites_count
+
+    def to_dict(self) -> dict[str, Any]:
+        """Преобразует DTO в словарь для API."""
+        return {
+            "projectId": self.project_id,
+            "isFavorite": self.is_favorite,
+            "favoritesCount": self.favorites_count,
         }

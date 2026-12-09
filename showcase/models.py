@@ -668,3 +668,52 @@ class ProjectTrackApplication(models.Model):
 
     def __str__(self) -> str:
         return f"{self.project_track} — {self.project_application}"
+
+
+class TeamProjectFavorite(models.Model):
+    """Избранный проект (лайк) команды в семестре на витрине."""
+
+    team_semester = models.ForeignKey(
+        "teams.TeamSemester",
+        on_delete=models.CASCADE,
+        related_name="favorite_projects",
+        verbose_name="Команда в семестре",
+    )
+    project_application = models.ForeignKey(
+        "ProjectApplication",
+        on_delete=models.CASCADE,
+        related_name="team_favorites",
+        verbose_name="Проектная заявка",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Добавил",
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Дата добавления",
+    )
+
+    class Meta:
+        verbose_name = "Избранный проект команды"
+        verbose_name_plural = "Избранные проекты команд"
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["team_semester", "project_application"],
+                name="unique_team_semester_favorite_project",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["project_application", "team_semester"],
+                name="tpf_app_team_sem_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.team_semester} — {self.project_application}"
