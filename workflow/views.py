@@ -56,6 +56,7 @@ from workflow.serializers import (
     WorkflowEventUpdateSerializer,
 )
 from workflow.services.event_service import WorkflowEventService
+from workflow.services.member_info_service import WorkflowMemberInfoService
 from workflow.services.task_artifact_service import ProjectTaskArtifactService
 from workflow.services.task_board_service import ProjectTaskBoardService
 from workflow.services.task_comment_service import ProjectTaskCommentService
@@ -800,6 +801,23 @@ class WorkflowTeamInfoView(GenericAPIView):
             )
 
         return Response(team_dto.to_dict(), status=status.HTTP_200_OK)
+
+
+class WorkflowMemberInfoView(GenericAPIView):
+    serializer_class = type(_WORKFLOW_TEAM_MEMBER_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, team_semester_id, user_id):
+        with _map_domain_errors():
+            member_dto = WorkflowMemberInfoService().get_member_info(
+                actor=request.user,
+                team_semester_id=team_semester_id,
+                user_id=user_id,
+            )
+
+        return Response(member_dto.to_dict(), status=status.HTTP_200_OK)
 
 
 class ProjectTaskBoardView(GenericAPIView):

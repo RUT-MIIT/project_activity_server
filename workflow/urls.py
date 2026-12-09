@@ -23,6 +23,7 @@ from workflow.views import (
     WorkflowEventDetailUpdateView,
     WorkflowEventFileDownloadView,
     WorkflowEventListCreateView,
+    WorkflowMemberInfoView,
     WorkflowTeamInfoView,
 )
 
@@ -43,6 +44,11 @@ urlpatterns = [
         "team-semesters/<int:team_semester_id>/",
         WorkflowTeamInfoView.as_view(),
         name="team-detail",
+    ),
+    path(
+        "team-semesters/<int:team_semester_id>/members/<int:user_id>/",
+        WorkflowMemberInfoView.as_view(),
+        name="member-detail",
     ),
     path(
         "team-semesters/<int:team_semester_id>/events/",

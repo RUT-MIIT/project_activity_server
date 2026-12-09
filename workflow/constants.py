@@ -64,3 +64,5 @@ STARTER_EVENT_TYPES = (
     ("pre_defense", "Предзащита", ""),
     ("defense", "Защита проекта", ""),
 )
+
+MEMBER_INFO_RECENT_LIMIT = 50
