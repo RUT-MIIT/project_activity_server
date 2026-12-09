@@ -88,8 +88,9 @@ class WorkflowTaskSubtaskRepository:
         task_id: int,
         team_semester_id: int,
     ) -> ProjectTaskSubtask | None:
+        # of=("self",): на PostgreSQL FOR UPDATE нельзя на nullable стороне OUTER JOIN (required_template).
         return (
-            ProjectTaskSubtask.objects.select_for_update()
+            ProjectTaskSubtask.objects.select_for_update(of=("self",))
             .select_related("task", "task__team_semester", "author", "required_template")
             .filter(
                 pk=subtask_id,

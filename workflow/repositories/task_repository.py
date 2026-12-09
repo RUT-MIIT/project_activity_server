@@ -80,7 +80,7 @@ class WorkflowTaskRepository:
         self, task_id: int, team_semester_id: int
     ) -> ProjectTask | None:
         return (
-            ProjectTask.objects.select_for_update()
+            ProjectTask.objects.select_for_update(of=("self",))
             .select_related(
                 "team_semester",
                 "team_semester__semester",
