@@ -1,0 +1,34 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <script defer src="{% static 'accounts/contingent-import.js' %}"></script>
+{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Начало</a> ›
+    <a href="{% url 'admin:accounts_preregisteredstudent_changelist' %}">Предрегистрации</a> ›
+    Импорт студентов
+  </div>
+{% endblock %}
+
+{% block content %}
+  <noscript><p class="errornote">Для предпросмотра и выбора групп включите JavaScript.</p></noscript>
+  <form method="post" enctype="multipart/form-data" id="contingent-import">
+    {% csrf_token %}
+    <fieldset class="module aligned">
+      <div class="form-row">
+        <label for="contingent-file" class="required">Файл контингента</label>
+        <input type="file" id="contingent-file" name="file" accept=".xls,.xlsx" required aria-describedby="contingent-file-help">
+        <div class="help" id="contingent-file-help">Excel .xls или .xlsx, до 64 МБ. Заголовки во второй строке, включая «ID группы».</div>
+      </div>
+    </fieldset>
+    <div class="submit-row">
+      <button class="button" type="submit" name="operation" value="preview">Предпросмотр без записи</button>
+    </div>
+    <p id="contingent-status" role="status" aria-live="polite"></p>
+    <div id="contingent-result"></div>
+  </form>
+{% endblock %}

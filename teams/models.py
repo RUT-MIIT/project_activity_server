@@ -9,6 +9,7 @@ class Direction(models.Model):
     class Level(models.TextChoices):
         BAKALAVRIAT = "бакалавриат", "Бакалавриат"
         SPECIALITET = "специалитет", "Специалитет"
+        BASIC_HIGHER = "базовое высшее образование", "Базовое высшее образование"
 
     level = models.CharField(
         max_length=32,

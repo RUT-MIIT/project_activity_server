@@ -1,0 +1,115 @@
+{% if error %}
+  <p class="errornote" role="alert">{{ error }}</p>
+{% elif result %}
+  <h2 tabindex="-1">Импорт завершён</h2>
+  <ul class="messagelist">
+    <li class="success">
+      Группы: создано {{ result.groups.create|default:0 }},
+      обновлено {{ result.groups.update|default:0 }},
+      привязано по ID {{ result.groups.claim|default:0 }},
+      без изменений {{ result.groups.unchanged|default:0 }}.
+    </li>
+    <li class="success">
+      Предрегистрации: создано {{ result.students.create|default:0 }},
+      обновлено {{ result.students.update|default:0 }},
+      без изменений {{ result.students.unchanged|default:0 }}.
+      Перенесено аккаунтов: {{ result.moves }}.
+    </li>
+  </ul>
+{% elif plan %}
+  <h2 tabindex="-1">Предпросмотр импорта</h2>
+  <p>База данных не изменена. Отметьте группы для импорта вместе со студентами.</p>
+
+  {% if plan.unknown_institutes %}
+    <h3>Институты, отсутствующие в системе</h3>
+    <ul class="messagelist">
+      {% for institute, rows in plan.unknown_institute_counts %}
+        <li class="warning">{{ institute }}. Пропущено строк: {{ rows }}.</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if plan.group_warnings %}
+    <details open>
+      <summary>Пропущенные группы ({{ plan.group_warnings|length }})</summary>
+      <ul>{% for warning in plan.group_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+    </details>
+  {% endif %}
+  {% if plan.direction_warnings %}
+    <details>
+      <summary>Предупреждения по направлениям ({{ plan.direction_warnings|length }})</summary>
+      <ul>{% for warning in plan.direction_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+    </details>
+  {% endif %}
+  {% if plan.row_warnings %}
+    <details>
+      <summary>Пропущенные строки ({{ plan.skipped_rows }})</summary>
+      <ul>{% for warning in plan.row_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+      {% if plan.skipped_rows > plan.row_warnings|length %}
+        <p>Показаны первые {{ plan.row_warnings|length }} предупреждений.</p>
+      {% endif %}
+    </details>
+  {% endif %}
+
+  {% if plan.groups %}
+    <input type="hidden" name="preview" value="{{ token }}">
+    <div class="submit-row">
+      <button class="button default" type="submit" name="operation" value="apply" disabled>Применить к выбранным группам</button>
+      <span data-selection-count aria-live="polite">Выбрано групп: 0</span>
+    </div>
+    <p>
+      <label for="contingent-group-filter">Найти группу</label>
+      <input type="search" id="contingent-group-filter" placeholder="Группа, институт или ID">
+    </p>
+    <div class="results" style="overflow: auto; max-height: 65vh">
+      <table id="contingent-groups">
+        <caption>Доступно для импорта групп: {{ plan.groups|length }}</caption>
+        <thead>
+          <tr>
+            <th scope="col"><input type="checkbox" data-select-all aria-label="Выбрать все видимые группы"></th>
+            <th scope="col">Институт</th>
+            <th scope="col">Группа</th>
+            <th scope="col">Действие с группой</th>
+            <th scope="col">Новые предрегистрации</th>
+            <th scope="col">Обновить</th>
+            <th scope="col">Без изменений</th>
+            <th scope="col">Переносы аккаунтов</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for group in plan.group_list %}
+            {% with counts=group.counts moves=group.moves %}
+              <tr data-group-row>
+                <td><input type="checkbox" value="{{ group.external_id }}" data-group aria-label="Выбрать группу {{ group.fields.name }}, ID {{ group.external_id }}"></td>
+                <td>{{ group.institute_name }}</td>
+                <th scope="row">{{ group.fields.name }}<br><small>{{ group.fields.code }} · ID {{ group.external_id }}</small></th>
+                <td>
+                  {% if group.status == "create" %}Создать
+                  {% elif group.status == "update" %}Обновить
+                  {% elif group.status == "claim" %}Привязать ID и обновить
+                  {% else %}Без изменений{% endif %}
+                </td>
+                <td>{{ counts.create }}</td>
+                <td>{{ counts.update }}</td>
+                <td>{{ counts.unchanged }}</td>
+                <td>
+                  {% if moves %}
+                    <details>
+                      <summary>{{ moves|length }}</summary>
+                      <ul>
+                        {% for student in moves %}
+                          <li>{{ student.full_name }}: из группы «{{ student.move_from }}»</li>
+                        {% endfor %}
+                      </ul>
+                    </details>
+                  {% else %}0{% endif %}
+                </td>
+              </tr>
+            {% endwith %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p>Нет групп, доступных для импорта.</p>
+  {% endif %}
+{% endif %}

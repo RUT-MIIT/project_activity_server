@@ -1,7 +1,9 @@
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.http import HttpResponseRedirect
-from django.urls import reverse
+from django.urls import path, reverse
+
+from accounts.contingent_import_admin import contingent_import_view
 
 from accounts.forms.admin_user_provision_form import AdminUserProvisionForm
 from accounts.services.admin_user_provision_service import (
@@ -169,6 +171,7 @@ class UserWithEmailProvisionAdmin(admin.ModelAdmin):
 
 @admin.register(PreRegisteredStudent)
 class PreRegisteredStudentAdmin(admin.ModelAdmin):
+    change_list_template = "admin/accounts/preregisteredstudent/change_list.html"
     list_display = (
         "id",
         "last_name",
@@ -193,6 +196,19 @@ class PreRegisteredStudentAdmin(admin.ModelAdmin):
     )
     autocomplete_fields = ("group", "user", "department", "role")
     readonly_fields = ("user",)
+
+    def get_urls(self):
+        return [
+            path(
+                "import-students/",
+                self.admin_site.admin_view(self.import_students),
+                name="accounts_preregisteredstudent_import_students",
+            ),
+            *super().get_urls(),
+        ]
+
+    def import_students(self, request):
+        return contingent_import_view(self, request)
 
 
 @admin.register(Department)

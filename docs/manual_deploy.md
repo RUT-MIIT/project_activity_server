@@ -146,6 +146,8 @@ server {
     }
 
     location /admin/ {
+        # Импорт контингента принимает файлы до 64 МБ плюс поля multipart.
+        client_max_body_size 65m;
         proxy_pass http://unix:/home/nnd/project_activity/project_activity_server/gunicorn.sock;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
