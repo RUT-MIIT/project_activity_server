@@ -21,7 +21,7 @@
   <p>База данных не изменена. Отметьте группы для импорта вместе со студентами.</p>
 
   {% if plan.unknown_institutes %}
-    <h3>Институты, отсутствующие в системе</h3>
+    <h3>Институты, не найденные по названию подразделения</h3>
     <ul class="messagelist">
       {% for institute, rows in plan.unknown_institute_counts %}
         <li class="warning">{{ institute }}. Пропущено строк: {{ rows }}.</li>

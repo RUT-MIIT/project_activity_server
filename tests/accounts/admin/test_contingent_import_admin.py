@@ -10,6 +10,7 @@ from openpyxl import Workbook
 
 from accounts.domain.contingent_import import REQUIRED_COLUMNS
 from accounts.models import PreRegisteredStudent
+from showcase.models import Institute
 from teams.models import Direction, StudyGroup
 
 pytestmark = pytest.mark.django_db
@@ -42,7 +43,7 @@ def row(group_id="200", **changes):
         "group_id": group_id,
         "group_name": f"ИТ-{group_id}",
         "group_code": f"ИТ-2026-{group_id}",
-        "institute": "Institute 1",
+        "institute": "Parent Dept",
         "course": 1,
         "direction_code": "09.03.01",
         "direction_name": "Информатика",
@@ -118,6 +119,29 @@ def test_preview_selective_apply_and_repeat(import_client, url, institute):
     )
     assert applied.context_data["result"]["groups"] == {"unchanged": 1}
     assert applied.context_data["result"]["students"] == {"unchanged": 1}
+
+
+def test_matches_only_linked_department_names(import_client, url, institute):
+    data = excel(
+        row(institute="  PARENT   Dept  "),
+        row("201", institute=institute.name),
+        row("202", institute="Child Dept"),
+    )
+    preview = send(import_client, url, data)
+    plan = preview.context_data["plan"]
+    assert set(plan.groups) == {"200"}
+    assert plan.groups["200"].fields["institute_id"] == institute.pk
+    assert plan.unknown_institutes == {institute.name: 1, "Child Dept": 1}
+
+    Institute.objects.create(
+        code="OTHER",
+        name="Another Institute",
+        department=institute.department,
+        position=2,
+    )
+    preview = send(import_client, url, data)
+    assert not preview.context_data["plan"].groups
+    assert "найдено несколько институтов" in preview.content.decode()
 
 
 def test_claim_updates_group_and_moves_account(

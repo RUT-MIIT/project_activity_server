@@ -138,18 +138,20 @@ class ImportPlan:
 
 def prepare_import(rows, *, lock=False):
     plan = ImportPlan()
-    institutes = Institute.objects.order_by("pk")
+    institutes = Institute.objects.prefetch_related("department").order_by("pk")
     # Concurrent admin imports serialize here, including when both would insert a group.
     if lock:
         institutes = institutes.select_for_update()
-    institutes_by_name = defaultdict(list)
+    institutes_by_department_name = defaultdict(list)
     for institute in institutes:
-        institutes_by_name[key(institute.name)].append(institute)
+        department = institute.department
+        if department and (name := key(department.name)):
+            institutes_by_department_name[name].append(institute)
 
     pending = defaultdict(list)
     inconsistent = set()
     for number, row in rows:
-        matches = institutes_by_name[key(row["institute"])]
+        matches = institutes_by_department_name[key(row["institute"])]
         if len(matches) != 1:
             if not matches:
                 plan.unknown_institutes[
@@ -157,7 +159,7 @@ def prepare_import(rows, *, lock=False):
                 ] += 1
             else:
                 plan.skip_row(
-                    number, "Название института совпадает с несколькими записями."
+                    number, "По названию подразделения найдено несколько институтов."
                 )
             continue
         institute = matches[0]
