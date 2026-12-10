@@ -7,6 +7,7 @@ from teams.domain.institute_access import (
     application_belongs_to_institutes,
     get_accessible_institute_codes,
 )
+from teams.domain.team_semester_mentors import is_team_semester_mentor
 from teams.models import TeamSemester
 
 
@@ -14,10 +15,7 @@ def can_view_team_project(user: User, team_semester: TeamSemester) -> bool:
     """Участник, наставник, ответственный института команды/проекта, admin/cpds/staff."""
     if team_semester.members.filter(user_id=user.id).exists():
         return True
-    if (
-        team_semester.mentor_id == user.id
-        or team_semester.mentors.filter(pk=user.pk).exists()
-    ):
+    if is_team_semester_mentor(user, team_semester):
         return True
 
     codes = get_accessible_institute_codes(user)

@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import Department, Role, Semester, User
 from showcase.models import Institute, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester
+from teams.models import Direction, StudyGroup, StudyGroupSemester, Team, TeamSemester
 from workflow.constants import SUBTASK_TEXT_MAX_LENGTH
 from workflow.domain.exceptions import WorkflowValidationError
 from workflow.dto.subtask import ProjectTaskSubtaskDTO
@@ -1202,3 +1202,51 @@ def test_workflow_select_for_update_with_select_related_uses_of_self(
     ]
     assert {model for model, _ in model_calls} == target_models
     assert all(of_arg == ("self",) for _, of_arg in model_calls)
+
+
+def test_subtasks_access_for_group_mentor_and_non_mentor_role(subtasks_case):
+    entry = subtasks_case["entry"]
+    task = subtasks_case["regular_task"]
+    required_task = subtasks_case["required_task"]
+    study_group = entry.team.home_study_group
+    entry.mentors.clear()
+
+    dept_role, _ = Role.objects.get_or_create(
+        code="department_validator", defaults={"name": "Department Validator"}
+    )
+    student_role, _ = Role.objects.get_or_create(code="student", defaults={"name": "Student"})
+    dept_mentor = User.objects.create(
+        email="subtasks-dept-mentor@example.com", first_name="Кафедра", role=dept_role
+    )
+    student_in_mentors = User.objects.create(
+        email="subtasks-stud-mentor@example.com", first_name="Студент", role=student_role
+    )
+    sgs = StudyGroupSemester.objects.create(
+        study_group=study_group, semester=entry.semester
+    )
+    sgs.mentors.add(dept_mentor, student_in_mentors)
+
+    list_url = _subtasks_url(entry.pk, task.pk)
+    mentor_client = _client_for(dept_mentor)
+    assert mentor_client.get(list_url).status_code == 200
+    created = mentor_client.post(list_url, {"text": "Пункт наставника группы"}, format="json")
+    assert created.status_code == 201
+    sub_id = created.data["id"]
+
+    detail_url = _subtask_detail_url(entry.pk, task.pk, sub_id)
+    assert mentor_client.patch(detail_url, {"isCompleted": True}, format="json").status_code == 200
+    assert mentor_client.delete(detail_url).status_code == 204
+
+    req_sub = ProjectTaskSubtask.objects.create(
+        task=required_task,
+        author=subtasks_case["admin"],
+        text="Обязательный пункт",
+        is_required=True,
+    )
+    req_detail_url = _subtask_detail_url(entry.pk, required_task.pk, req_sub.pk)
+    assert mentor_client.patch(req_detail_url, {"isCompleted": True}, format="json").status_code == 200
+
+    # Студент в StudyGroupSemester.mentors без доступа к задаче получает 403
+    student_client = _client_for(student_in_mentors)
+    assert student_client.get(list_url).status_code == 403
+    assert student_client.post(list_url, {"text": "Нельзя"}, format="json").status_code == 403

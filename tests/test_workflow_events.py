@@ -968,3 +968,139 @@ def test_restore_past_cancelled_event_file_title_update_and_date_filters(
     )
     assert window_resp.status_code == 200
     assert [item["id"] for item in window_resp.data] == [later.pk]
+
+
+def test_events_access_for_non_mentor_group_mentor_mixed_team_and_legacy_fallback(env):
+    env["checkpoint"].allowed_creator_roles.add(env["roles"]["mentor"])
+
+    dept_role, _ = Role.objects.get_or_create(
+        code="department_validator", defaults={"name": "Department Validator"}
+    )
+    dept_mentor = User.objects.create(
+        email="ev-dept-mentor@example.com",
+        first_name="Кафедра",
+        last_name="Наставников",
+        role=dept_role,
+    )
+    legacy_mentor = User.objects.create(
+        email="ev-legacy-mentor@example.com",
+        first_name="Легаси",
+        last_name="Группов",
+        role=env["roles"]["mentor"],
+    )
+
+    # Группа А2: назначаем legacy StudyGroup.mentor и проверяем до/после создания StudyGroupSemester
+    env["group_a2"].mentor = legacy_mentor
+    env["group_a2"].save(update_fields=["mentor"])
+
+    # Смешанная команда (home_study_group=None), где validator_a назначен прямым наставником
+    mixed_team = Team.objects.create(name="Смешанная", home_study_group=None)
+    ts_mixed = TeamSemester.objects.create(
+        team=mixed_team,
+        semester=env["sem_actual"],
+        captain=env["captain_a1"],
+        project_application=env["app"],
+    )
+    ts_mixed.mentors.add(env["validator_a"])
+
+    # Событие на ts_mixed (создано админом)
+    mixed_event = WorkflowEvent.objects.create(
+        title="Событие смешанной команды",
+        event_type=env["checkpoint"],
+        semester=env["sem_actual"],
+        created_by=env["admin"],
+        format=WorkflowEvent.Format.ONLINE,
+        date_type=WorkflowEvent.DateType.DATETIME,
+        starts_at=timezone.now() + timedelta(days=3),
+    )
+    mixed_event.team_semesters.add(ts_mixed)
+
+    # Событие на group_a2 (создано админом)
+    group_a2_event = WorkflowEvent.objects.create(
+        title="Событие ИА-102",
+        event_type=env["checkpoint"],
+        semester=env["sem_actual"],
+        created_by=env["admin"],
+        format=WorkflowEvent.Format.ONLINE,
+        date_type=WorkflowEvent.DateType.DATETIME,
+        starts_at=timezone.now() + timedelta(days=4),
+    )
+    group_a2_event.study_groups.add(env["group_a2"])
+
+    events_url = reverse("workflow:events")
+
+    # 1. Пока нет StudyGroupSemester для group_a2, legacy_mentor видит group_a2_event и может создавать для group_a2
+    assert (
+        _auth_client(legacy_mentor)
+        .get(reverse("workflow:event-detail", args=[group_a2_event.pk]))
+        .status_code
+        == 200
+    )
+    leg_list = _auth_client(legacy_mentor).get(events_url)
+    assert leg_list.status_code == 200
+    assert [item["id"] for item in leg_list.data] == [group_a2_event.pk]
+
+    # 2. Создаём StudyGroupSemester для group_a2 с dept_mentor (без legacy_mentor)
+    sgs_a2 = StudyGroupSemester.objects.create(
+        study_group=env["group_a2"], semester=env["sem_actual"]
+    )
+    sgs_a2.mentors.add(dept_mentor)
+
+    # legacy_mentor теряет доступ, а dept_mentor получает права наставника
+    assert (
+        _auth_client(legacy_mentor)
+        .get(reverse("workflow:event-detail", args=[group_a2_event.pk]))
+        .status_code
+        == 403
+    )
+    assert _auth_client(legacy_mentor).get(events_url).json() == []
+
+    creatable = _auth_client(dept_mentor).get(
+        f"{reverse('workflow:event-types')}?creatable=true"
+    )
+    assert creatable.status_code == 200
+    assert any(item["code"] == "checkpoint" for item in creatable.data)
+
+    dept_list = _auth_client(dept_mentor).get(events_url)
+    assert dept_list.status_code == 200
+    assert [item["id"] for item in dept_list.data] == [group_a2_event.pk]
+
+    created = _auth_client(dept_mentor).post(
+        events_url,
+        {
+            "title": "Встреча группы А2",
+            "event_type_id": env["checkpoint"].pk,
+            "format": "online",
+            "date_type": "datetime",
+            "starts_at": _future_dt(6),
+            "study_group_ids": [env["group_a2"].pk],
+            "team_semester_ids": [env["ts_a2"].pk],
+        },
+        format="json",
+    )
+    assert created.status_code == 201
+
+    # 3. validator_a как прямой наставник смешанной команды видит и может таргетировать ts_mixed
+    assert (
+        _auth_client(env["validator_a"])
+        .get(reverse("workflow:event-detail", args=[mixed_event.pk]))
+        .status_code
+        == 200
+    )
+    val_list = _auth_client(env["validator_a"]).get(events_url)
+    assert val_list.status_code == 200
+    assert mixed_event.pk in [item["id"] for item in val_list.data]
+
+    created_mixed = _auth_client(env["validator_a"]).post(
+        events_url,
+        {
+            "title": "Событие для смешанной",
+            "event_type_id": env["checkpoint"].pk,
+            "format": "online",
+            "date_type": "datetime",
+            "starts_at": _future_dt(7),
+            "team_semester_ids": [ts_mixed.pk],
+        },
+        format="json",
+    )
+    assert created_mixed.status_code == 201

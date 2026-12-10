@@ -447,6 +447,8 @@ def test_team_info_mentor_resolution_priority_and_legacy_fallback(team_info_case
     legacy_group_mentor = team_info_case["legacy_group_mentor"]
     group_semester = team_info_case["group_semester"]
     mentor_role = team_info_case["mentor_role"]
+    student_role = team_info_case["student_role"]
+    dept_validator = team_info_case["dept_validator"]
     url = reverse("workflow:team-detail", args=[entry.pk])
 
     legacy_team_mentor = User.objects.create(
@@ -458,25 +460,33 @@ def test_team_info_mentor_resolution_priority_and_legacy_fallback(team_info_case
 
     client = APIClient()
 
-    # 1. Если задан legacy TeamSemester.mentor (при пустом M2M mentors) -> берётся он
+    # 1. Объединение: legacy TeamSemester.mentor + StudyGroupSemester.mentors
     entry.mentor = legacy_team_mentor
     entry.save(update_fields=["mentor"])
     client.force_authenticate(legacy_team_mentor)
     resp = client.get(url)
     assert resp.status_code == 200
-    assert [m["id"] for m in resp.json()["mentors"]] == [legacy_team_mentor.pk]
+    assert [m["id"] for m in resp.json()["mentors"]] == sorted(
+        [legacy_team_mentor.pk, group_mentor.pk]
+    )
 
-    # 2. Если добавлены прямые M2M TeamSemester.mentors -> перекрывают всё, сортировка по id
-    entry.mentors.add(direct_mentor, legacy_team_mentor)
+    # 2. Объединение прямых M2M TeamSemester.mentors + StudyGroupSemester.mentors (дедупликация и сортировка по id)
+    entry.mentors.add(direct_mentor, legacy_team_mentor, group_mentor)
+    group_semester.mentors.add(dept_validator, team_info_case["outsider"])
     client.force_authenticate(direct_mentor)
     resp_m2m = client.get(url)
     assert resp_m2m.status_code == 200
     assert [m["id"] for m in resp_m2m.json()["mentors"]] == sorted(
-        [direct_mentor.pk, legacy_team_mentor.pk]
+        [direct_mentor.pk, legacy_team_mentor.pk, group_mentor.pk, dept_validator.pk]
     )
-    # Наставник учебной группы по-прежнему имеет доступ к команде своей группы
+    # Сотрудник с ролью не mentor (department_validator), назначенный в группу, имеет доступ, а студент — нет
+    client.force_authenticate(dept_validator)
+    assert client.get(url).status_code == 200
     client.force_authenticate(group_mentor)
     assert client.get(url).status_code == 200
+    assert team_info_case["outsider"].role_id == student_role.pk
+    client.force_authenticate(team_info_case["outsider"])
+    assert client.get(url).status_code == 403
 
     # Очищаем прямых наставников команды
     entry.mentors.clear()

@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import Department, Role, Semester, User
 from showcase.models import Institute, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester
+from teams.models import Direction, StudyGroup, StudyGroupSemester, Team, TeamSemester
 from workflow.models import (
     ActivityArea,
     ProjectStage,
@@ -225,3 +225,28 @@ def test_member_info_has_no_n_plus_one_and_no_description(case):
     selects = [q["sql"] for q in large if "workflow_projecttask" in q["sql"]]
     assert all("workflow_projecttask\".\"description\"" not in sql for sql in selects)
     assert not any(q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")) for q in large)
+
+
+def test_group_mentor_and_non_mentor_role_access(case):
+    entry = case["entry"]
+    member = case["member"]
+    study_group = entry.team.home_study_group
+    entry.mentors.clear()
+
+    dept_role, _ = Role.objects.get_or_create(
+        code="department_validator", defaults={"name": "Department Validator"}
+    )
+    student_role, _ = Role.objects.get_or_create(code="student", defaults={"name": "Student"})
+    dept_mentor = User.objects.create(
+        email="mi-dept-mentor@example.com", first_name="Кафедра", role=dept_role
+    )
+    student_in_mentors = User.objects.create(
+        email="mi-stud-mentor@example.com", first_name="Студент", role=student_role
+    )
+    sgs = StudyGroupSemester.objects.create(
+        study_group=study_group, semester=entry.semester
+    )
+    sgs.mentors.add(dept_mentor, student_in_mentors)
+
+    assert _client(dept_mentor).get(_url(entry.pk, member.pk)).status_code == 200
+    assert _client(student_in_mentors).get(_url(entry.pk, member.pk)).status_code == 403

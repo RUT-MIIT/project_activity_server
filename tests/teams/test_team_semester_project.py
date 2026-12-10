@@ -5,9 +5,16 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from accounts.models import ACTIVE_SEMESTER_SETTING_CODE, Semester, Settings
+from accounts.models import ACTIVE_SEMESTER_SETTING_CODE, Role, Semester, Settings, User
 from showcase.models import ApplicationInvolvedDepartment, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester, TeamSemesterMember
+from teams.models import (
+    Direction,
+    StudyGroup,
+    StudyGroupSemester,
+    Team,
+    TeamSemester,
+    TeamSemesterMember,
+)
 
 
 @pytest.fixture
@@ -149,3 +156,51 @@ class TestTeamSemesterProject:
         )
         api_client.force_authenticate(user=team_semester.captain)
         assert api_client.get(_url(team_semester)).status_code == 404
+
+    def test_group_mentor_and_legacy_fallback_access(
+        self, api_client, team_semester, make_user
+    ):
+        study_group = team_semester.team.home_study_group
+        semester = team_semester.semester
+        group_mentor = make_user(
+            role_code="department_validator", email="gm-proj@example.com"
+        )
+        customer_role, _ = Role.objects.get_or_create(
+            code="customer", defaults={"name": "Customer"}
+        )
+        customer_mentor = User.objects.create(
+            email="cust-proj@example.com",
+            first_name="Заказчик",
+            last_name="Тест",
+            role=customer_role,
+        )
+        legacy_mentor = make_user(role_code="mentor", email="leg-proj@example.com")
+        student_in_mentors = make_user(
+            role_code="student", email="stud-proj@example.com"
+        )
+
+        study_group.mentor = legacy_mentor
+        study_group.save(update_fields=["mentor"])
+        sgs = StudyGroupSemester.objects.create(
+            study_group=study_group, semester=semester
+        )
+        sgs.mentors.add(group_mentor, customer_mentor, student_in_mentors)
+
+        for allowed in (group_mentor, customer_mentor):
+            api_client.force_authenticate(user=allowed)
+            assert api_client.get(_url(team_semester)).status_code == 200
+
+        # Студент и legacy StudyGroup.mentor при наличии StudyGroupSemester -> 403
+        for denied in (student_in_mentors, legacy_mentor):
+            api_client.force_authenticate(user=denied)
+            assert api_client.get(_url(team_semester)).status_code == 403
+
+        # Пустой StudyGroupSemester не откатывается к StudyGroup.mentor
+        sgs.mentors.clear()
+        api_client.force_authenticate(user=legacy_mentor)
+        assert api_client.get(_url(team_semester)).status_code == 403
+
+        # При отсутствии StudyGroupSemester работает fallback на StudyGroup.mentor
+        sgs.delete()
+        api_client.force_authenticate(user=legacy_mentor)
+        assert api_client.get(_url(team_semester)).status_code == 200

@@ -6,9 +6,9 @@ from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 from rest_framework.test import APIClient
 
-from accounts.models import Role, Semester, User
-from showcase.models import ProjectApplication
-from teams.models import Team, TeamSemester
+from accounts.models import Department, Role, Semester, User
+from showcase.models import Institute, ProjectApplication
+from teams.models import Direction, StudyGroup, StudyGroupSemester, Team, TeamSemester
 from workflow.models import (
     ActivityArea,
     ProjectStage,
@@ -261,3 +261,51 @@ def test_task_stage_move_openapi():
     components = schema["components"]["schemas"]
     assert set(components[request_ref.rsplit("/", 1)[-1]]["properties"]) == {"stage_id"}
     assert "stage_id" in components[response_ref.rsplit("/", 1)[-1]]["properties"]
+
+
+def test_api_moves_task_stage_for_group_mentor_and_non_mentor_role(move_case):
+    entry = move_case["entry"]
+    task = move_case["task"]
+    stage_from = move_case["stage_from"]
+    stage_to = move_case["stage_to"]
+
+    department = Department.objects.create(name="Институт переноса", short_name="ИП")
+    institute = Institute.objects.create(
+        code="mv", name="Институт переноса", position=1, department=department
+    )
+    direction = Direction.objects.create(
+        code="mv", name="Направление", level=Direction.Level.BAKALAVRIAT
+    )
+    study_group = StudyGroup.objects.create(
+        name="МВ-101", direction=direction, institute=institute
+    )
+    entry.team.home_study_group = study_group
+    entry.team.save(update_fields=["home_study_group"])
+    entry.mentors.clear()
+
+    customer_role, _ = Role.objects.get_or_create(
+        code="customer", defaults={"name": "Customer"}
+    )
+    student_role, _ = Role.objects.get_or_create(code="student", defaults={"name": "Student"})
+    customer_mentor = User.objects.create(
+        email="move-customer-mentor@example.com", role=customer_role
+    )
+    student_in_mentors = User.objects.create(
+        email="move-student-mentor@example.com", role=student_role
+    )
+
+    sgs = StudyGroupSemester.objects.create(
+        study_group=study_group, semester=entry.semester
+    )
+    sgs.mentors.add(customer_mentor, student_in_mentors)
+
+    url = reverse("workflow:task-stage-move", args=[entry.pk, task.pk])
+    client = APIClient()
+
+    client.force_authenticate(customer_mentor)
+    res = client.patch(url, {"stage_id": stage_to.pk}, format="json")
+    assert res.status_code == 200
+    assert res.data["stage_id"] == stage_to.pk
+
+    client.force_authenticate(student_in_mentors)
+    assert client.patch(url, {"stage_id": stage_from.pk}, format="json").status_code == 403

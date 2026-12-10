@@ -390,9 +390,11 @@ class WorkflowEventService:
 
         role_code = get_role_code(actor)
         scoped_institute_codes: list[str] | None = None
+        explicit_institute_codes: list[str] | None = None
         if is_workflow_event_admin(actor):
             if normalized_institute_code is not None:
                 scoped_institute_codes = [normalized_institute_code]
+                explicit_institute_codes = [normalized_institute_code]
         elif role_code == "institute_validator":
             user_codes = get_user_institute_codes(actor)
             if normalized_institute_code is not None:
@@ -401,8 +403,11 @@ class WorkflowEventService:
                         "Нет доступа к мероприятиям указанного института."
                     )
                 scoped_institute_codes = [normalized_institute_code]
+                explicit_institute_codes = [normalized_institute_code]
             else:
                 scoped_institute_codes = user_codes
+        elif normalized_institute_code is not None:
+            explicit_institute_codes = [normalized_institute_code]
 
         parsed_group_id = self._parse_optional_int(
             study_group_id, field_name="study_group_id", label="ID учебной группы"
@@ -438,6 +443,7 @@ class WorkflowEventService:
             actor,
             semester_id=resolved_semester_id,
             institute_codes=scoped_institute_codes,
+            explicit_institute_codes=explicit_institute_codes,
             study_group_id=parsed_group_id,
             team_semester=filter_team_semester,
             event_type_id=parsed_event_type_id,

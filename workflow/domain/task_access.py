@@ -4,20 +4,21 @@ from __future__ import annotations
 
 from accounts.models import User
 from teams.domain.institute_access import get_role_code, get_user_institute_codes
+from teams.domain.team_semester_mentors import (
+    get_user_role_code_fast,
+    is_team_semester_mentor,
+)
 from teams.models import StudyGroupSemester, TeamSemester
 from workflow.constants import DONE_STATUS_ID
 from workflow.models import ProjectTask, ProjectTaskComment, ProjectTaskSubtask
 
 
 def _is_team_mentor(user: User, team_semester: TeamSemester) -> bool:
-    return get_role_code(user) == "mentor" and (
-        team_semester.mentor_id == user.pk
-        or team_semester.mentors.filter(pk=user.pk).exists()
-    )
+    return is_team_semester_mentor(user, team_semester)
 
 
 def _is_team_staff_or_mentor(user: User, team_semester: TeamSemester) -> bool:
-    return get_role_code(user) in {"admin", "cpds"} or _is_team_mentor(
+    return get_user_role_code_fast(user) in {"admin", "cpds"} or _is_team_mentor(
         user, team_semester
     )
 
@@ -161,17 +162,29 @@ def can_delete_project_task_subtask(
     return can_manage_project_task_subtasks(user, target)
 
 
-def _has_team_task_access(user: User, team_semester: TeamSemester) -> bool:
-    role = get_role_code(user)
+def _has_team_task_access(
+    user: User,
+    team_semester: TeamSemester,
+    *,
+    home_group_semester: StudyGroupSemester | None = None,
+    home_group_semester_loaded: bool = False,
+) -> bool:
+    role = get_user_role_code_fast(user)
     if role in {"admin", "cpds"} or team_semester.captain_id == user.pk:
         return True
-    if team_semester.members.filter(user_id=user.pk).exists():
+    prefetched = getattr(team_semester, "_prefetched_objects_cache", {})
+    if "members" in prefetched:
+        if any(m.user_id == user.pk for m in team_semester.members.all()):
+            return True
+    elif team_semester.members.filter(user_id=user.pk).exists():
         return True
-    if role == "mentor":
-        return (
-            team_semester.mentor_id == user.pk
-            or team_semester.mentors.filter(pk=user.pk).exists()
-        )
+    if is_team_semester_mentor(
+        user,
+        team_semester,
+        home_group_semester=home_group_semester,
+        home_group_semester_loaded=home_group_semester_loaded,
+    ):
+        return True
     if role == "institute_validator":
         group = team_semester.team.home_study_group
         return group is not None and group.institute_id in get_user_institute_codes(user)
@@ -186,23 +199,9 @@ def can_view_workflow_team_info(
     home_group_semester_loaded: bool = False,
 ) -> bool:
     """Проверяет право просмотра карточки информации о команде (включая наставника домашней группы)."""
-    if can_view_project_task(user, team_semester):
-        return True
-    if get_role_code(user) == "mentor" and team_semester.team.home_study_group_id is not None:
-        home_group = team_semester.team.home_study_group
-        if home_group_semester_loaded:
-            if home_group_semester is not None:
-                return any(m.pk == user.pk for m in home_group_semester.mentors.all())
-            return home_group is not None and home_group.mentor_id == user.pk
-        sgs = (
-            StudyGroupSemester.objects.filter(
-                study_group_id=team_semester.team.home_study_group_id,
-                semester_id=team_semester.semester_id,
-            )
-            .only("id")
-            .first()
-        )
-        if sgs is not None:
-            return sgs.mentors.filter(pk=user.pk).exists()
-        return home_group is not None and home_group.mentor_id == user.pk
-    return False
+    return _has_team_task_access(
+        user,
+        team_semester,
+        home_group_semester=home_group_semester,
+        home_group_semester_loaded=home_group_semester_loaded,
+    )

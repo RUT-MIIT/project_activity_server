@@ -70,7 +70,10 @@ class WorkflowTaskArtifactRepository:
     ) -> ProjectTaskArtifact | None:
         return (
             ProjectTaskArtifact.objects.select_related(
-                "task", "task__team_semester", "author"
+                "task",
+                "task__team_semester",
+                "task__team_semester__team__home_study_group",
+                "author",
             )
             .filter(
                 pk=artifact_id,

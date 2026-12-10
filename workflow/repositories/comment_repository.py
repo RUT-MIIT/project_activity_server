@@ -34,7 +34,12 @@ class WorkflowTaskCommentRepository:
     ) -> ProjectTaskComment | None:
         return (
             ProjectTaskComment.objects.select_for_update(of=("self",))
-            .select_related("task", "task__team_semester", "author")
+            .select_related(
+                "task",
+                "task__team_semester",
+                "task__team_semester__team__home_study_group",
+                "author",
+            )
             .filter(
                 pk=comment_id,
                 task_id=task_id,

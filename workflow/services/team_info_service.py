@@ -5,13 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from accounts.models import User
-from teams.domain.institute_access import get_role_code
+from teams.domain.team_semester_mentors import is_eligible_mentor_user
 from teams.models import StudyGroupSemester, TeamSemester
 from workflow.domain.exceptions import WorkflowNotFoundError, WorkflowPermissionError
-from workflow.domain.task_access import (
-    can_view_project_task,
-    can_view_workflow_team_info,
-)
+from workflow.domain.task_access import can_view_workflow_team_info
 from workflow.dto.team import WorkflowTeamInfoDTO
 from workflow.repositories.team_repository import WorkflowTeamRepository
 
@@ -30,23 +27,32 @@ class WorkflowTeamInfoService:
         home_group_semester: StudyGroupSemester | None,
         home_group_semester_loaded: bool,
     ) -> list[User]:
-        if direct_mentors:
-            return direct_mentors
-        if team_semester.mentor is not None:
-            return [team_semester.mentor]
+        mentors_by_id: dict[int, User] = {}
+        for mentor in direct_mentors:
+            if is_eligible_mentor_user(mentor):
+                mentors_by_id[mentor.pk] = mentor
+        if team_semester.mentor is not None and is_eligible_mentor_user(
+            team_semester.mentor
+        ):
+            mentors_by_id[team_semester.mentor.pk] = team_semester.mentor
+
         home_group = team_semester.team.home_study_group
-        if home_group is None:
-            return []
-        if not home_group_semester_loaded:
-            home_group_semester = self.team_repo.get_home_study_group_semester(
-                study_group_id=home_group.pk,
-                semester_id=team_semester.semester_id,
-            )
-        if home_group_semester is not None:
-            return list(home_group_semester.mentors.all())
-        if home_group.mentor is not None:
-            return [home_group.mentor]
-        return []
+        if home_group is not None:
+            if not home_group_semester_loaded:
+                home_group_semester = self.team_repo.get_home_study_group_semester(
+                    study_group_id=home_group.pk,
+                    semester_id=team_semester.semester_id,
+                )
+            if home_group_semester is not None:
+                for mentor in home_group_semester.mentors.all():
+                    if is_eligible_mentor_user(mentor):
+                        mentors_by_id[mentor.pk] = mentor
+            elif home_group.mentor is not None and is_eligible_mentor_user(
+                home_group.mentor
+            ):
+                mentors_by_id[home_group.mentor.pk] = home_group.mentor
+
+        return sorted(mentors_by_id.values(), key=lambda user: user.pk)
 
     def get_team_info(
         self,
@@ -62,11 +68,7 @@ class WorkflowTeamInfoService:
         home_group_semester: StudyGroupSemester | None = None
         home_group_semester_loaded = False
 
-        if (
-            get_role_code(actor) == "mentor"
-            and team_semester.team.home_study_group_id is not None
-            and not can_view_project_task(actor, team_semester)
-        ):
+        if team_semester.team.home_study_group_id is not None:
             home_group_semester = self.team_repo.get_home_study_group_semester(
                 study_group_id=team_semester.team.home_study_group_id,
                 semester_id=team_semester.semester_id,

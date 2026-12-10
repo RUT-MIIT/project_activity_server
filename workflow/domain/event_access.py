@@ -5,14 +5,21 @@ from __future__ import annotations
 from django.db.models import Q
 
 from accounts.models import User
-from teams.domain.institute_access import get_role_code, get_user_institute_codes
-from teams.models import StudyGroup, StudyGroupSemester, TeamSemester
+from teams.domain.institute_access import get_user_institute_codes
+from teams.domain.team_semester_mentors import (
+    get_user_role_code_fast,
+    has_any_mentor_assignment,
+    is_eligible_mentor_user,
+    is_study_group_mentor,
+    is_team_semester_mentor,
+)
+from teams.models import StudyGroup, TeamSemester
 from workflow.models import EventType, WorkflowEvent
 
 
 def is_workflow_event_admin(user: User) -> bool:
     """Проверяет, имеет ли пользователь глобальные права управления мероприятиями."""
-    return bool(user.is_staff) or get_role_code(user) in {"admin", "cpds"}
+    return bool(user.is_staff) or get_user_role_code_fast(user) in {"admin", "cpds"}
 
 
 def can_create_event_type(
@@ -26,20 +33,27 @@ def can_create_event_type(
         return False
     if is_workflow_event_admin(user):
         return True
-    role_code = get_role_code(user)
-    if not role_code:
-        return False
+    role_code = get_user_role_code_fast(user)
     if allowed_role_codes is not None:
-        return role_code in allowed_role_codes
-    return event_type.allowed_creator_roles.filter(code=role_code).exists()
+        codes = allowed_role_codes
+    elif "allowed_creator_roles" in getattr(event_type, "_prefetched_objects_cache", {}):
+        codes = {role.code for role in event_type.allowed_creator_roles.all()}
+    else:
+        codes = set(event_type.allowed_creator_roles.values_list("code", flat=True))
+    if role_code and role_code in codes:
+        return True
+    if "mentor" in codes and is_eligible_mentor_user(user):
+        return role_code == "mentor" or has_any_mentor_assignment(user)
+    return False
 
 
 def can_list_manageable_events(user: User) -> bool:
     """Проверяет доступ к управленческому списку мероприятий (/api/workflow/events/)."""
-    return is_workflow_event_admin(user) or get_role_code(user) in {
-        "institute_validator",
-        "mentor",
-    }
+    return (
+        is_workflow_event_admin(user)
+        or get_user_role_code_fast(user) in {"institute_validator", "mentor"}
+        or has_any_mentor_assignment(user)
+    )
 
 
 def can_target_study_group(
@@ -50,41 +64,28 @@ def can_target_study_group(
     """Проверяет право назначить мероприятие учебной группе в указанном семестре."""
     if is_workflow_event_admin(user):
         return True
-    role_code = get_role_code(user)
-    if role_code == "institute_validator":
-        return study_group.institute_id in set(get_user_institute_codes(user))
-    if role_code == "mentor":
-        return StudyGroupSemester.objects.filter(
-            study_group_id=study_group.pk,
-            semester_id=semester_id,
-            mentors=user,
-        ).exists()
-    return False
+    if get_user_role_code_fast(user) == "institute_validator":
+        if study_group.institute_id in set(get_user_institute_codes(user)):
+            return True
+    return is_study_group_mentor(
+        user,
+        study_group_id=study_group.pk,
+        semester_id=semester_id,
+        study_group=study_group,
+    )
 
 
 def can_target_team_semester(user: User, team_semester: TeamSemester) -> bool:
     """Проверяет право назначить мероприятие конкретной команде в семестре."""
     if is_workflow_event_admin(user):
         return True
-    role_code = get_role_code(user)
-    if role_code == "institute_validator":
+    if get_user_role_code_fast(user) == "institute_validator":
         group = team_semester.team.home_study_group
-        return group is not None and group.institute_id in set(
+        if group is not None and group.institute_id in set(
             get_user_institute_codes(user)
-        )
-    if role_code == "mentor":
-        if (
-            team_semester.mentor_id == user.pk
-            or team_semester.mentors.filter(pk=user.pk).exists()
         ):
             return True
-        if team_semester.team.home_study_group_id is not None:
-            return StudyGroupSemester.objects.filter(
-                study_group_id=team_semester.team.home_study_group_id,
-                semester_id=team_semester.semester_id,
-                mentors=user,
-            ).exists()
-    return False
+    return is_team_semester_mentor(user, team_semester)
 
 
 def can_edit_event(user: User, event: WorkflowEvent) -> bool:
@@ -93,7 +94,7 @@ def can_edit_event(user: User, event: WorkflowEvent) -> bool:
         return True
     if event.created_by_id == user.pk:
         return True
-    if get_role_code(user) != "institute_validator":
+    if get_user_role_code_fast(user) != "institute_validator":
         return False
 
     inst_codes = set(get_user_institute_codes(user))
@@ -127,7 +128,7 @@ def can_view_event(user: User, event: WorkflowEvent) -> bool:
     group_ids = [group.pk for group in study_groups]
     ts_ids = [ts.pk for ts in team_semesters]
 
-    role_code = get_role_code(user)
+    role_code = get_user_role_code_fast(user)
     if role_code == "institute_validator":
         inst_codes = set(get_user_institute_codes(user))
         if inst_codes:
@@ -140,27 +141,18 @@ def can_view_event(user: User, event: WorkflowEvent) -> bool:
             ):
                 return True
 
-    if role_code == "mentor":
-        if group_ids and StudyGroupSemester.objects.filter(
-            study_group_id__in=group_ids,
-            semester_id=event.semester_id,
-            mentors=user,
-        ).exists():
+    if is_eligible_mentor_user(user):
+        if any(
+            is_study_group_mentor(
+                user,
+                study_group_id=group.pk,
+                semester_id=event.semester_id,
+                study_group=group,
+            )
+            for group in study_groups
+        ):
             return True
-        if ts_ids and TeamSemester.objects.filter(
-            pk__in=ts_ids,
-        ).filter(Q(mentor_id=user.pk) | Q(mentors=user)).exists():
-            return True
-        ts_home_group_ids = [
-            ts.team.home_study_group_id
-            for ts in team_semesters
-            if ts.team.home_study_group_id is not None
-        ]
-        if ts_home_group_ids and StudyGroupSemester.objects.filter(
-            study_group_id__in=ts_home_group_ids,
-            semester_id=event.semester_id,
-            mentors=user,
-        ).exists():
+        if any(is_team_semester_mentor(user, ts) for ts in team_semesters):
             return True
         if group_ids and TeamSemester.objects.filter(
             semester_id=event.semester_id,

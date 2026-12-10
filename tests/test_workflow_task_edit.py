@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import Department, Role, Semester, User
 from showcase.models import Institute, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester
+from teams.models import Direction, StudyGroup, StudyGroupSemester, Team, TeamSemester
 from workflow.models import (
     ActivityArea,
     ProjectStage,
@@ -703,3 +703,103 @@ def test_task_edit_openapi():
     assert status_schema["enum"] == [1, 2, 3, 4, 5]
     response_schema = components[response_ref.rsplit("/", 1)[-1]]
     assert response_schema["properties"]["isRequired"]["type"] == "boolean"
+
+
+def test_group_mentor_and_non_mentor_roles_can_edit_tasks_and_done_status(edit_case):
+    entry = edit_case["entry"]
+    task = edit_case["task"]
+    required_task = edit_case["required_task"]
+    assignee = edit_case["assignee"]
+    direct_mentor = edit_case["mentor"]
+    validator = edit_case["validator"]
+    study_group = entry.team.home_study_group
+    semester = entry.semester
+
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+    dept_val_role, _ = Role.objects.get_or_create(
+        code="department_validator", defaults={"name": "Department Validator"}
+    )
+    customer_role, _ = Role.objects.get_or_create(
+        code="customer", defaults={"name": "Customer"}
+    )
+    student_role, _ = Role.objects.get_or_create(code="student", defaults={"name": "Student"})
+
+    group_mentor = User.objects.create(
+        email="edit-group-mentor@example.com", first_name="Групповой", role=mentor_role
+    )
+    dept_validator_mentor = User.objects.create(
+        email="edit-dept-mentor@example.com", first_name="Кафедра", role=dept_val_role
+    )
+    customer_mentor = User.objects.create(
+        email="edit-cust-mentor@example.com", first_name="Заказчик", role=customer_role
+    )
+    legacy_group_mentor = User.objects.create(
+        email="edit-legacy-group-mentor@example.com", first_name="Легаси", role=mentor_role
+    )
+    student_in_mentors = User.objects.create(
+        email="edit-student-mentor@example.com", first_name="Студент", role=student_role
+    )
+    unassigned_validator = User.objects.create(
+        email="edit-other-validator@example.com",
+        first_name="Неназначенный",
+        role=validator.role,
+        department=validator.department,
+    )
+
+    study_group.mentor = legacy_group_mentor
+    study_group.save(update_fields=["mentor"])
+    sgs = StudyGroupSemester.objects.create(study_group=study_group, semester=semester)
+    sgs.mentors.add(group_mentor, validator, dept_validator_mentor, customer_mentor, student_in_mentors)
+
+    task_url = reverse("workflow:task-update", args=[entry.pk, task.pk])
+    req_url = reverse("workflow:task-update", args=[entry.pk, required_task.pk])
+    client = APIClient()
+
+    # Объединение (OR): при наличии direct_mentor и group_mentor оба могут редактировать и ставить статус 4
+    for actor_user, new_title in (
+        (direct_mentor, "Правка прямого наставника"),
+        (group_mentor, "Правка группового наставника"),
+        (validator, "Правка валидатора-наставника"),
+        (dept_validator_mentor, "Правка от кафедры-наставника"),
+        (customer_mentor, "Правка заказчика-наставника"),
+    ):
+        client.force_authenticate(actor_user)
+        res = client.patch(task_url, {"title": new_title, "status_id": 4}, format="json")
+        assert res.status_code == 200, actor_user.email
+        assert res.data["title"] == new_title
+        assert res.data["status_id"] == 4
+        res_back = client.patch(task_url, {"status_id": 2}, format="json")
+        assert res_back.status_code == 200, actor_user.email
+
+    # Очищаем прямых наставников команды — наставники группы сохраняют права на обычные и обязательные задачи
+    entry.mentors.clear()
+    entry.mentor = None
+    entry.save(update_fields=["mentor"])
+
+    client.force_authenticate(group_mentor)
+    assert client.patch(task_url, {"status_id": 4}, format="json").status_code == 200
+    assert (
+        client.patch(
+            req_url, {"assignee_ids": [assignee.pk], "status_id": 4}, format="json"
+        ).status_code
+        == 200
+    )
+
+    # Неназначенный institute_validator того же института по-прежнему получает 403
+    client.force_authenticate(unassigned_validator)
+    assert client.patch(task_url, {"status_id": 2}, format="json").status_code == 403
+
+    # Студент в StudyGroupSemester.mentors не получает прав наставника
+    client.force_authenticate(student_in_mentors)
+    assert client.patch(task_url, {"status_id": 2}, format="json").status_code == 403
+
+    # При наличии StudyGroupSemester legacy StudyGroup.mentor не получает прав (403)
+    client.force_authenticate(legacy_group_mentor)
+    assert client.patch(task_url, {"status_id": 2}, format="json").status_code == 403
+
+    # После удаления StudyGroupSemester срабатывает fallback на legacy StudyGroup.mentor
+    sgs.delete()
+    client.force_authenticate(group_mentor)
+    assert client.patch(task_url, {"status_id": 2}, format="json").status_code == 403
+    client.force_authenticate(legacy_group_mentor)
+    assert client.patch(task_url, {"status_id": 2}, format="json").status_code == 200

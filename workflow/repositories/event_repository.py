@@ -9,8 +9,11 @@ from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 
 from accounts.models import User
-from teams.domain.institute_access import get_role_code
-from teams.models import StudyGroup, TeamSemester
+from teams.domain.team_semester_mentors import (
+    get_user_role_code_fast,
+    is_eligible_mentor_user,
+)
+from teams.models import StudyGroup, StudyGroupSemester, TeamSemester
 from workflow.domain.event_access import is_workflow_event_admin
 from workflow.models import EventType, WorkflowEvent
 
@@ -150,12 +153,40 @@ class WorkflowEventRepository:
             )
         )
 
+    def _build_legacy_group_mentor_q(self, user: User) -> Q:
+        """Фильтр для legacy StudyGroup.mentor там, где нет StudyGroupSemester."""
+        legacy_group_ids = list(
+            StudyGroup.objects.filter(mentor_id=user.pk).values_list("pk", flat=True)
+        )
+        if not legacy_group_ids:
+            return Q()
+        existing_sgs_pairs = list(
+            StudyGroupSemester.objects.filter(
+                study_group_id__in=legacy_group_ids
+            ).values_list("study_group_id", "semester_id")
+        )
+        excluded_semesters_by_group: dict[int, list[int]] = {}
+        for sg_id, sem_id in existing_sgs_pairs:
+            excluded_semesters_by_group.setdefault(sg_id, []).append(sem_id)
+
+        legacy_q = Q()
+        for group_id in legacy_group_ids:
+            group_q = Q(study_groups=group_id) | Q(
+                team_semesters__team__home_study_group_id=group_id
+            )
+            excluded_sems = excluded_semesters_by_group.get(group_id)
+            if excluded_sems:
+                group_q &= ~Q(semester_id__in=excluded_sems)
+            legacy_q |= group_q
+        return legacy_q
+
     def list_events_for_manager(
         self,
         user: User,
         *,
         semester_id: int | None = None,
         institute_codes: list[str] | None = None,
+        explicit_institute_codes: list[str] | None = None,
         study_group_id: int | None = None,
         team_semester: TeamSemester | None = None,
         event_type_id: int | None = None,
@@ -169,7 +200,7 @@ class WorkflowEventRepository:
         if semester_id is not None:
             queryset = queryset.filter(semester_id=semester_id)
 
-        role_code = get_role_code(user)
+        role_code = get_user_role_code_fast(user)
         if is_workflow_event_admin(user):
             if institute_codes is not None:
                 queryset = queryset.filter(
@@ -178,34 +209,42 @@ class WorkflowEventRepository:
                         team_semesters__team__home_study_group__institute_id__in=institute_codes
                     )
                 )
-        elif role_code == "institute_validator":
-            scoped_codes = institute_codes or []
-            if not scoped_codes:
-                return []
-            queryset = queryset.filter(
-                Q(study_groups__institute_id__in=scoped_codes)
-                | Q(
-                    team_semesters__team__home_study_group__institute_id__in=scoped_codes
-                )
-            )
-        elif role_code == "mentor":
-            queryset = queryset.filter(
-                Q(created_by_id=user.pk)
-                | Q(team_semesters__mentor_id=user.pk)
-                | Q(team_semesters__mentors=user)
-                | Q(
-                    team_semesters__team__home_study_group__semester_enrollments__mentors=user,
-                    team_semesters__team__home_study_group__semester_enrollments__semester_id=F(
-                        "semester_id"
-                    ),
-                )
-                | Q(
-                    study_groups__semester_enrollments__mentors=user,
-                    study_groups__semester_enrollments__semester_id=F("semester_id"),
-                )
-            )
         else:
-            return []
+            scope_q = Q()
+            if role_code == "institute_validator" and institute_codes:
+                scope_q |= Q(study_groups__institute_id__in=institute_codes) | Q(
+                    team_semesters__team__home_study_group__institute_id__in=institute_codes
+                )
+            if is_eligible_mentor_user(user):
+                mentor_q = (
+                    Q(created_by_id=user.pk)
+                    | Q(team_semesters__mentor_id=user.pk)
+                    | Q(team_semesters__mentors=user)
+                    | Q(
+                        team_semesters__team__home_study_group__semester_enrollments__mentors=user,
+                        team_semesters__team__home_study_group__semester_enrollments__semester_id=F(
+                            "semester_id"
+                        ),
+                    )
+                    | Q(
+                        study_groups__semester_enrollments__mentors=user,
+                        study_groups__semester_enrollments__semester_id=F("semester_id"),
+                    )
+                )
+                legacy_q = self._build_legacy_group_mentor_q(user)
+                if legacy_q:
+                    mentor_q |= legacy_q
+                scope_q |= mentor_q
+            if not scope_q:
+                return []
+            queryset = queryset.filter(scope_q)
+            if explicit_institute_codes is not None:
+                queryset = queryset.filter(
+                    Q(study_groups__institute_id__in=explicit_institute_codes)
+                    | Q(
+                        team_semesters__team__home_study_group__institute_id__in=explicit_institute_codes
+                    )
+                )
 
         if study_group_id is not None:
             queryset = queryset.filter(

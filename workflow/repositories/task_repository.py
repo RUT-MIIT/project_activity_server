@@ -23,7 +23,12 @@ class WorkflowTaskRepository:
     """ORM-операции над задачами проекта и их событиями."""
 
     def get_team_semester_for_update(self, team_semester_id: int) -> TeamSemester | None:
-        return TeamSemester.objects.select_for_update().filter(pk=team_semester_id).first()
+        return (
+            TeamSemester.objects.select_for_update(of=("self",))
+            .select_related("team__home_study_group")
+            .filter(pk=team_semester_id)
+            .first()
+        )
 
     def get_team_member_user_ids(
         self, team_semester: TeamSemester, user_ids: set[int]
@@ -84,7 +89,7 @@ class WorkflowTaskRepository:
             .select_related(
                 "team_semester",
                 "team_semester__semester",
-                "team_semester__team",
+                "team_semester__team__home_study_group",
             )
             .filter(pk=task_id, team_semester_id=team_semester_id)
             .first()

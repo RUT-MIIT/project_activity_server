@@ -7,28 +7,26 @@
 ## Requirements
 
 ### Requirement: Доступ к информации о команде и граничные состояния
-Система MUST разрешать `GET /api/workflow/team-semesters/{team_semester_id}/` авторизованным пользователям с правом `can_view_workflow_team_info`: капитану и участникам команды в семестре (`members`), прямому наставнику (`TeamSemester.mentors` / `TeamSemester.mentor`), наставнику домашней учебной группы команды в семестре (`StudyGroupSemester.mentors`, либо `StudyGroup.mentor` при отсутствии записи `StudyGroupSemester`), валидатору института команды (`institute_validator` по `team.home_study_group.institute`), `admin` и ЦПДС. При отсутствии токена система MUST возвращать `401 Unauthorized`, при отсутствии `TeamSemester` — `404 Not Found`, при отсутствии прав доступа (включая посторонних, исключённых участников, чужих наставников, валидаторов других институтов, `department_validator`, и `institute_validator` для смешанной команды без `home_study_group`) — `403 Forbidden`, а для мутирующих методов (`POST`, `PUT`, `PATCH`, `DELETE`) — `405 Method Not Allowed`. Для команды без выбранного проекта (`project_application_id is None`) эндпоинт MUST возвращать `200 OK` с `has_project: false` и `project: null`.
+Система MUST разрешать `GET /api/workflow/team-semesters/{team_semester_id}/` авторизованным пользователям с правом `can_view_workflow_team_info` (единому с `can_view_project_task`): капитану и участникам команды в семестре (`members`), закреплённым наставникам команды — любому не-студенту (`role != "student"`), назначенному прямым наставником (`TeamSemester.mentors` / `TeamSemester.mentor`) ИЛИ наставником домашней учебной группы команды в семестре (`StudyGroupSemester.mentors`, либо `StudyGroup.mentor` при отсутствии записи `StudyGroupSemester`), валидатору института команды (`institute_validator` по `team.home_study_group.institute`), `admin` и ЦПДС. При отсутствии токена система MUST возвращать `401 Unauthorized`, при отсутствии `TeamSemester` — `404 Not Found`, при отсутствии прав доступа (включая посторонних, исключённых участников, чужих наставников, пользователей с ролью `student`, валидаторов других институтов, `department_validator` без назначения наставником, и `institute_validator` без назначения наставником для смешанной команды без `home_study_group`) — `403 Forbidden`, а для мутирующих методов (`POST`, `PUT`, `PATCH`, `DELETE`) — `405 Method Not Allowed`. Для команды без выбранного проекта (`project_application_id is None`) эндпоинт MUST возвращать `200 OK` с `has_project: false` и `project: null`.
 
 #### Scenario: Проверка ролевого доступа и команды без проекта
-- **WHEN** `GET /api/workflow/team-semesters/{team_semester_id}/` запрашивают уполномоченные роли (включая наставника домашней учебной группы в семестре) для команды с проектом или без проекта, а также посторонние/исключённые пользователи или мутирующие методы
+- **WHEN** `GET /api/workflow/team-semesters/{team_semester_id}/` запрашивают уполномоченные роли (включая наставника домашней учебной группы в семестре с ролью, отличной от `student`) для команды с проектом или без проекта, а также посторонние/исключённые пользователи или мутирующие методы
 - **THEN** уполномоченные роли получают `200 OK` (с `has_project: false, project: null`, если проект не выбран), неавторизованный запрос — `401`, без прав — `403`, несуществующая команда — `404`, а `POST`/`PUT`/`PATCH`/`DELETE` — `405`
 
 #### Scenario: Отсутствие fallback доступа при наличии записи StudyGroupSemester без наставников
 - **WHEN** у домашней группы есть legacy `StudyGroup.mentor`, но для `(home_study_group, semester)` создана запись `StudyGroupSemester` без этого наставника
 - **THEN** legacy-наставник группы получает `403 Forbidden` и не включается в массив `mentors`
 
-### Requirement: Приоритет разрешения наставников и состав команды
-Массив `mentors` (отсортированный по `id`) MUST формироваться по следующему приоритету:
-1. прямые наставники `TeamSemester.mentors` (если не пусто);
-2. иначе `[TeamSemester.mentor]`, если `TeamSemester.mentor` задан;
-3. иначе, если задан `team.home_study_group`: наставники `StudyGroupSemester.mentors` для `(home_study_group, semester)` (если запись `StudyGroupSemester` существует — даже пустая);
-4. иначе `[home_study_group.mentor]`, если `StudyGroupSemester` отсутствует и `home_study_group.mentor` задан, либо `[]`.
+### Requirement: Объединение наставников и состав команды
+Массив `mentors` (отсортированный по `id` и дедуплицированный, с исключением пользователей с ролью `student`) MUST формироваться как объединение:
+1. прямых наставников `TeamSemester.mentors` и `TeamSemester.mentor` (если задан);
+2. если задан `team.home_study_group`: наставников `StudyGroupSemester.mentors` для `(home_study_group, semester)` (если запись `StudyGroupSemester` существует — даже пустая, без отката к `StudyGroup.mentor`), иначе `[home_study_group.mentor]` при наличии legacy-поля.
 
 Массив `members` MUST быть отсортирован по `(role, joined_at, id)` (`leader` первым, затем участники по дате вступления) и содержать `id`, `full_name`, `first_name`, `last_name`, `middle_name`, `role` и `study_group` (`{id, name}` или `null`) без поля `email`.
 
-#### Scenario: Разрешение наставников по приоритетам и состав смешанной команды
-- **WHEN** запрашивается карточка команды с прямыми наставниками, команды с наставниками группы в семестре, команды с legacy-полями или смешанной команды (`home_study_group = null`)
-- **THEN** `mentors` разрешаются строго по приоритету, `members` содержат участников с ролями и их группами (без `email`), а у смешанной команды поле верхнего уровня `study_group` равно `null`
+#### Scenario: Объединение прямых и групповых наставников и состав смешанной команды
+- **WHEN** запрашивается карточка команды с прямыми наставниками и/или наставниками группы в семестре, команды с legacy-полями или смешанной команды (`home_study_group = null`)
+- **THEN** `mentors` содержат дедуплицированное объединение прямых и групповых наставников без студентов, `members` содержат участников с ролями и их группами (без `email`), а у смешанной команды поле верхнего уровня `study_group` равно `null`
 
 ### Requirement: Формат ответа и отсутствие N+1 запросов
 Ответ `200 OK` MUST содержать `id`, `team_id`, `name`, `description`, `status`, `is_captain`, `has_project`, `project` (`{id, title, applicationKind, customerType, caseDescription}` или `null`), `semester` (`{id, code, name}`), `study_group` (`{id, name, institute: {code, name}}` или `null`), `members` и `mentors` (с `id`, `full_name`, `first_name`, `last_name`, `middle_name`, `email`, `position`, `academic_degree`, `academic_title`). Выборка MUST выполняться за константное число SQL-запросов независимо от количества участников и наставников команды.

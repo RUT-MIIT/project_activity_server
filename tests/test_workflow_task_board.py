@@ -20,7 +20,7 @@ from accounts.models import (
     User,
 )
 from showcase.models import Institute, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester
+from teams.models import Direction, StudyGroup, StudyGroupSemester, Team, TeamSemester
 from workflow.models import (
     ActivityArea,
     ProjectStage,
@@ -959,3 +959,40 @@ def test_board_materializes_required_subtasks_idempotently_and_preserves_snapsho
     with CaptureQueriesContext(connection) as warm2:
         assert _client_for(board_case["member"]).get(_board_url(entry.pk)).status_code == 200
     assert len(warm2.captured_queries) == len(warm1.captured_queries)
+
+
+def test_board_access_for_group_mentor_and_non_mentor_role(board_case):
+    entry = board_case["entry"]
+    study_group = board_case["study_group"]
+    semester = board_case["semester"]
+    url = _board_url(entry.pk)
+
+    entry.mentors.clear()
+    dept_role, _ = Role.objects.get_or_create(
+        code="department_validator", defaults={"name": "Department Validator"}
+    )
+    student_role, _ = Role.objects.get_or_create(code="student", defaults={"name": "Student"})
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+
+    dept_mentor = User.objects.create(
+        email="board-dept-mentor@example.com", first_name="Кафедра", role=dept_role
+    )
+    student_in_mentors = User.objects.create(
+        email="board-stud-mentor@example.com", first_name="Студент", role=student_role
+    )
+    legacy_mentor = User.objects.create(
+        email="board-leg-mentor@example.com", first_name="Легаси", role=mentor_role
+    )
+
+    study_group.mentor = legacy_mentor
+    study_group.save(update_fields=["mentor"])
+    sgs = StudyGroupSemester.objects.create(study_group=study_group, semester=semester)
+    sgs.mentors.add(dept_mentor, student_in_mentors)
+
+    assert _client_for(dept_mentor).get(url).status_code == 200
+    assert _client_for(student_in_mentors).get(url).status_code == 403
+    assert _client_for(legacy_mentor).get(url).status_code == 403
+
+    sgs.delete()
+    assert _client_for(dept_mentor).get(url).status_code == 403
+    assert _client_for(legacy_mentor).get(url).status_code == 200

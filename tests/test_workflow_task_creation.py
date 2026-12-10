@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import Department, Role, Semester, User
 from showcase.models import Institute, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester
+from teams.models import Direction, StudyGroup, StudyGroupSemester, Team, TeamSemester
 from workflow.models import ActivityArea, ProjectStage, ProjectStageSet, ProjectTask, TaskStatus
 from workflow.task_access import can_create_project_task
 
@@ -199,3 +199,55 @@ def test_task_creation_openapi():
     response_ref = operation["responses"]["201"]["content"]["application/json"]["schema"]["$ref"]
     response = components[response_ref.rsplit("/", 1)[-1]]
     assert response["properties"]["isRequired"]["type"] == "boolean"
+
+
+def test_api_creates_task_for_group_mentor_and_non_mentor_role(api_case, participation):
+    client, url, payload = api_case
+    department = Department.objects.create(name="Институт создания", short_name="ИС")
+    institute = Institute.objects.create(
+        code="crt", name="Институт создания", position=1, department=department
+    )
+    direction = Direction.objects.create(
+        code="crt", name="Направление", level=Direction.Level.BAKALAVRIAT
+    )
+    study_group = StudyGroup.objects.create(
+        name="СРТ-101", direction=direction, institute=institute
+    )
+    participation.team.home_study_group = study_group
+    participation.team.save(update_fields=["home_study_group"])
+
+    dept_role, _ = Role.objects.get_or_create(
+        code="department_validator", defaults={"name": "Department Validator"}
+    )
+    student_role, _ = Role.objects.get_or_create(code="student", defaults={"name": "Student"})
+    mentor_role, _ = Role.objects.get_or_create(code="mentor", defaults={"name": "Mentor"})
+
+    dept_mentor = User.objects.create(
+        email="create-dept-mentor@example.com", role=dept_role
+    )
+    student_in_mentors = User.objects.create(
+        email="create-stud-mentor@example.com", role=student_role
+    )
+    legacy_mentor = User.objects.create(
+        email="create-leg-mentor@example.com", role=mentor_role
+    )
+
+    study_group.mentor = legacy_mentor
+    study_group.save(update_fields=["mentor"])
+    sgs = StudyGroupSemester.objects.create(
+        study_group=study_group, semester=participation.semester
+    )
+    sgs.mentors.add(dept_mentor, student_in_mentors)
+
+    client.force_authenticate(dept_mentor)
+    assert client.post(url, payload, format="json").status_code == 201
+
+    client.force_authenticate(student_in_mentors)
+    assert client.post(url, payload, format="json").status_code == 403
+
+    client.force_authenticate(legacy_mentor)
+    assert client.post(url, payload, format="json").status_code == 403
+
+    sgs.delete()
+    client.force_authenticate(legacy_mentor)
+    assert client.post(url, payload, format="json").status_code == 201
