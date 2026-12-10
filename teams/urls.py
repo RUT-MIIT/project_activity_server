@@ -32,6 +32,11 @@ urlpatterns = [
     path("my-team/", my_team, name="my-team-root"),
     path("my-team/board/", TeamBoardView.as_view(), name="my-team-board"),
     path(
+        "team-semesters/<int:team_id>/board/",
+        TeamBoardView.as_view(),
+        name="team-semester-board",
+    ),
+    path(
         "my-team/event-log/",
         MyTeamViewSet.as_view({"get": "event_log"}),
         name="my-team-event-log",

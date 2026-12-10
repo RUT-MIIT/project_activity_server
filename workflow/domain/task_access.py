@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from accounts.models import User
 from teams.domain.institute_access import get_role_code, get_user_institute_codes
+from teams.domain.team_semester_access import can_access_team_semester
 from teams.domain.team_semester_mentors import (
     get_user_role_code_fast,
     is_team_semester_mentor,
@@ -169,26 +170,12 @@ def _has_team_task_access(
     home_group_semester: StudyGroupSemester | None = None,
     home_group_semester_loaded: bool = False,
 ) -> bool:
-    role = get_user_role_code_fast(user)
-    if role in {"admin", "cpds"} or team_semester.captain_id == user.pk:
-        return True
-    prefetched = getattr(team_semester, "_prefetched_objects_cache", {})
-    if "members" in prefetched:
-        if any(m.user_id == user.pk for m in team_semester.members.all()):
-            return True
-    elif team_semester.members.filter(user_id=user.pk).exists():
-        return True
-    if is_team_semester_mentor(
+    return can_access_team_semester(
         user,
         team_semester,
         home_group_semester=home_group_semester,
         home_group_semester_loaded=home_group_semester_loaded,
-    ):
-        return True
-    if role == "institute_validator":
-        group = team_semester.team.home_study_group
-        return group is not None and group.institute_id in get_user_institute_codes(user)
-    return False
+    )
 
 
 def can_view_workflow_team_info(

@@ -19,7 +19,6 @@ from teams.models import Direction, StudyGroup
 
 CREATE = "create"
 UPDATE = "update"
-CLAIM = "claim"
 UNCHANGED = "unchanged"
 MAX_ROW_WARNINGS = 100
 
@@ -58,8 +57,8 @@ class GroupChange:
     students: list[StudentChange] = field(default_factory=list)
 
     @property
-    def external_id(self):
-        return self.fields["external_group_id"]
+    def name_key(self):
+        return key(self.fields["name"])
 
     @property
     def counts(self):
@@ -76,6 +75,7 @@ class ImportPlan:
     groups: dict[str, GroupChange] = field(default_factory=dict)
     unknown_institutes: Counter = field(default_factory=Counter)
     group_warnings: list[str] = field(default_factory=list)
+    metadata_warnings: list[str] = field(default_factory=list)
     direction_warnings: list[str] = field(default_factory=list)
     row_warnings: list[str] = field(default_factory=list)
     skipped_rows: int = 0
@@ -116,8 +116,9 @@ class ImportPlan:
                 )
             snapshot.append(
                 (
-                    group.external_id,
+                    group.name_key,
                     group.status,
+                    group.fields,
                     group.direction,
                     group.existing.pk if group.existing else None,
                     before(group.existing, group.fields),
@@ -128,6 +129,7 @@ class ImportPlan:
             (
                 self.unknown_institutes,
                 self.group_warnings,
+                self.metadata_warnings,
                 self.direction_warnings,
                 self.row_warnings,
                 self.skipped_rows,
@@ -149,7 +151,7 @@ def prepare_import(rows, *, lock=False):
             institutes_by_department_name[name].append(institute)
 
     pending = defaultdict(list)
-    inconsistent = set()
+    variants = defaultdict(Counter)
     for number, row in rows:
         matches = institutes_by_department_name[key(row["institute"])]
         if len(matches) != 1:
@@ -176,18 +178,13 @@ def prepare_import(rows, *, lock=False):
             plan.skip_row(number, str(exc))
             continue
         fields["institute_id"] = institute.pk
-        group_id = fields["external_group_id"]
-        draft = GroupChange(fields, institute.name, direction)
-        existing_draft = plan.groups.setdefault(group_id, draft)
-        if existing_draft.fields != fields or existing_draft.direction != direction:
-            inconsistent.add(group_id)
-        pending[group_id].append((number, row))
+        name_key = key(fields["name"])
+        plan.groups.setdefault(name_key, GroupChange(fields, institute.name, direction))
+        variants[name_key][(tuple(fields.items()), direction)] += 1
+        pending[name_key].append((number, row))
 
-    for group_id in sorted(inconsistent):
-        reject_group(plan, group_id, "в файле различаются данные группы с одним ID")
-
-    existing = match_groups(plan, lock=lock)
-    resolve_directions(plan)
+    existing = match_groups(plan, variants, lock=lock)
+    resolve_directions(plan, variants)
     match_students(plan, pending, existing, lock=lock)
     plan.groups = dict(
         sorted(
@@ -198,74 +195,95 @@ def prepare_import(rows, *, lock=False):
     return plan
 
 
-def reject_group(plan, group_id, reason):
-    group = plan.groups.pop(group_id)
+def reject_group(plan, name_key, reason):
+    group = plan.groups.pop(name_key)
     plan.group_warnings.append(
-        f"{group.fields['name']} [{group_id}], {group.institute_name}: {reason}."
+        f"{group.fields['name']}, {group.institute_name}: {reason}."
     )
 
 
-def group_identity(fields):
-    return fields["institute_id"], key(fields["code"]), key(fields["name"])
-
-
-def match_groups(plan, *, lock):
+def match_groups(plan, variants, *, lock):
     queryset = StudyGroup.objects.order_by("pk")
     if lock:
         queryset = queryset.select_for_update()
     existing = list(queryset)
-    by_id = {
-        group.external_group_id: group for group in existing if group.external_group_id
-    }
-    by_identity = defaultdict(list)
+    by_name = defaultdict(list)
     for group in existing:
-        by_identity[(group.institute_id, key(group.code), key(group.name))].append(
-            group
-        )
-    source_counts = Counter(
-        group_identity(group.fields) for group in plan.groups.values()
-    )
-    for group_id, group in list(plan.groups.items()):
-        identity = group_identity(group.fields)
-        matches = by_identity[identity]
-        target = by_id.get(group_id)
-        if source_counts[identity] > 1:
+        by_name[key(group.name)].append(group)
+    for name_key, group in list(plan.groups.items()):
+        matches = by_name[name_key]
+        choices = variants[name_key]
+        field_options = [dict(fields) for fields, _ in choices]
+        if len({fields["institute_id"] for fields in field_options}) > 1:
             reject_group(
-                plan,
-                group_id,
-                "одним названию и постоянной группе в файле соответствуют разные ID",
+                plan, name_key, "в файле это название указано у разных институтов"
             )
-        elif len(matches) > 1 or any(
-            match.pk != getattr(target, "pk", None) and match.external_group_id
-            for match in matches
+            continue
+        if len(matches) > 1:
+            reject_group(plan, name_key, "в базе несколько групп с этим названием")
+            continue
+        target = matches[0] if matches else None
+        if target and target.institute_id != group.fields["institute_id"]:
+            reject_group(
+                plan, name_key, "в базе это название закреплено за другим институтом"
+            )
+            continue
+
+        (fields, group.direction), _ = choices.most_common(1)[0]
+        group.fields = dict(fields)
+        differing = {
+            field
+            for fields in field_options
+            for field in fields.keys() | group.fields.keys()
+            if field != "name" and fields.get(field) != group.fields.get(field)
+        }
+        labels = [
+            str(
+                StudyGroup._meta.get_field(
+                    "direction" if field == "direction_id" else field
+                ).verbose_name
+            )
+            for field in sorted(differing)
+        ]
+        if (
+            len({direction for _, direction in choices}) > 1
+            and "direction_id" not in differing
         ):
-            reject_group(
-                plan, group_id, "в базе несколько совпадений или совпадение с другим ID"
+            labels.append("Название или уровень направления подготовки")
+        if labels:
+            policy = (
+                "для расходящихся полей сохранены значения из базы"
+                if target
+                else "для новой группы взята самая частая строка с данными группы"
             )
-        elif target and matches and matches[0].pk != target.pk:
-            reject_group(
-                plan, group_id, "ID группы и её название указывают на разные записи"
+            plan.metadata_warnings.append(
+                f"{group.fields['name']}: {', '.join(labels)}. {policy}."
             )
-        elif target:
+        if target:
             group.existing = target
+            group.fields["name"] = target.name
+            for field in differing:
+                group.fields[field] = getattr(target, field)
             group.status = (
                 UPDATE
                 if before(target, group.fields) != list(group.fields.values())
                 else UNCHANGED
             )
-        elif matches:
-            group.existing = matches[0]
-            group.status = CLAIM
     return {group.pk: group.name for group in existing}
 
 
-def resolve_directions(plan):
+def resolve_directions(plan, variants):
     by_code = defaultdict(list)
     for group in plan.groups.values():
         by_code[group.fields["direction_id"]].append(group)
     existing = Direction.objects.in_bulk(by_code)
     for code, groups in sorted(by_code.items()):
-        options = {group.direction for group in groups}
+        options = {
+            direction
+            for group in groups
+            for fields, direction in variants[group.name_key]
+            if dict(fields)["direction_id"] == code
+        }
         levels = {level for _, level in options}
         current = existing.get(code)
         if current:
@@ -276,14 +294,14 @@ def resolve_directions(plan):
                 for group in groups:
                     reject_group(
                         plan,
-                        group.external_id,
+                        group.name_key,
                         f"противоречивый уровень направления {code}",
                     )
                 continue
             level = next(iter(specific or levels))
             # Use a name from the selected level, independent of file row ordering.
             chosen = min(option for option in options if option[1] == level)
-        if levels != {chosen[1]}:
+        if levels and levels != {chosen[1]}:
             plan.direction_warnings.append(
                 f"Направление {code}: в справочнике будет использован уровень «{chosen[1]}»."
             )
@@ -396,7 +414,7 @@ def apply_import(rows, selected, signature):
         )
     if not selected or not selected <= plan.groups.keys():
         raise ContingentImportError("Выберите группы из предпросмотра.")
-    groups = [group for group in plan.groups.values() if group.external_id in selected]
+    groups = [group for group in plan.groups.values() if group.name_key in selected]
     if (
         any(group.counts[CREATE] for group in groups)
         and not Role.objects.filter(pk="student").exists()

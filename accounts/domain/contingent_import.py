@@ -17,7 +17,6 @@ from teams.domain.study_group_import import PERMANENT_GROUP_PATTERN
 MAX_FILE_SIZE = 64 * 1024 * 1024
 MAX_ROWS = 50_000
 REQUIRED_COLUMNS = {
-    "group_id": "ID группы",
     "group_name": "Группа",
     "group_code": "Постоянная группа",
     "institute": "Институт",
@@ -127,7 +126,6 @@ def group_row(row):
     ):
         raise ContingentImportError("Недопустимое значение в колонке «Курс».")
     fields = {
-        "external_group_id": validate_text(row["group_id"], "ID группы", 64),
         "name": validate_text(row["group_name"], "Группа", 255),
         "code": code,
         "course_number": int(course),

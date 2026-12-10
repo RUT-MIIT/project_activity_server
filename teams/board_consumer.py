@@ -18,7 +18,8 @@ from teams.board import (
     load_legacy_diff,
     persist_board_changes,
 )
-from teams.models import TeamSemesterMember
+from teams.domain.team_semester_access import can_access_team_semester
+from teams.models import TeamSemester
 
 MAX_BOARD_MESSAGE = 512 * 1024
 
@@ -30,14 +31,14 @@ def can_access_board(token: str, team_id: int) -> bool:
         user = authentication.get_user(authentication.get_validated_token(token))
     except (AuthenticationFailed, TokenError):
         return False
-    return bool(
-        user.role
-        and user.role.code == "student"
-        and user.study_group_id
-        and TeamSemesterMember.objects.filter(
-            team_semester_id=team_id, user_id=user.pk
-        ).exists()
+    team_semester = (
+        TeamSemester.objects.select_related("team__home_study_group")
+        .filter(pk=team_id)
+        .first()
     )
+    if team_semester is None:
+        return False
+    return can_access_team_semester(user, team_semester)
 
 
 class TeamBoardConsumer(AsyncJsonWebsocketConsumer):

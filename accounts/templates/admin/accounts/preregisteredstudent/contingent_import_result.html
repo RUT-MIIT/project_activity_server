@@ -6,7 +6,6 @@
     <li class="success">
       Группы: создано {{ result.groups.create|default:0 }},
       обновлено {{ result.groups.update|default:0 }},
-      привязано по ID {{ result.groups.claim|default:0 }},
       без изменений {{ result.groups.unchanged|default:0 }}.
     </li>
     <li class="success">
@@ -34,6 +33,12 @@
       <ul>{% for warning in plan.group_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
     </details>
   {% endif %}
+  {% if plan.metadata_warnings %}
+    <details>
+      <summary>Расхождения в данных групп ({{ plan.metadata_warnings|length }})</summary>
+      <ul>{% for warning in plan.metadata_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+    </details>
+  {% endif %}
   {% if plan.direction_warnings %}
     <details>
       <summary>Предупреждения по направлениям ({{ plan.direction_warnings|length }})</summary>
@@ -58,7 +63,7 @@
     </div>
     <p>
       <label for="contingent-group-filter">Найти группу</label>
-      <input type="search" id="contingent-group-filter" placeholder="Группа, институт или ID">
+      <input type="search" id="contingent-group-filter" placeholder="Название, постоянная группа или институт">
     </p>
     <div class="results" style="overflow: auto; max-height: 65vh">
       <table id="contingent-groups">
@@ -79,13 +84,12 @@
           {% for group in plan.group_list %}
             {% with counts=group.counts moves=group.moves %}
               <tr data-group-row>
-                <td><input type="checkbox" value="{{ group.external_id }}" data-group aria-label="Выбрать группу {{ group.fields.name }}, ID {{ group.external_id }}"></td>
+                <td><input type="checkbox" value="{{ group.name_key }}" data-group aria-label="Выбрать группу {{ group.fields.name }}"></td>
                 <td>{{ group.institute_name }}</td>
-                <th scope="row">{{ group.fields.name }}<br><small>{{ group.fields.code }} · ID {{ group.external_id }}</small></th>
+                <th scope="row">{{ group.fields.name }}<br><small>{{ group.fields.code }}</small></th>
                 <td>
                   {% if group.status == "create" %}Создать
                   {% elif group.status == "update" %}Обновить
-                  {% elif group.status == "claim" %}Привязать ID и обновить
                   {% else %}Без изменений{% endif %}
                 </td>
                 <td>{{ counts.create }}</td>

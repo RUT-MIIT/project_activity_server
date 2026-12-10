@@ -38,11 +38,11 @@ def url():
     return reverse("admin:accounts_preregisteredstudent_import_students")
 
 
-def row(group_id="200", **changes):
+def row(suffix="200", **changes):
     return {
-        "group_id": group_id,
-        "group_name": f"ИТ-{group_id}",
-        "group_code": f"ИТ-2026-{group_id}",
+        "group_id": suffix,
+        "group_name": f"ИТ-{suffix}",
+        "group_code": f"ИТ-2026-{suffix}",
         "institute": "Parent Dept",
         "course": 1,
         "direction_code": "09.03.01",
@@ -50,25 +50,25 @@ def row(group_id="200", **changes):
         "level": "бакалавриат",
         "profile": "Программирование",
         "form": "Очная",
-        "personnel_number": f"P-{group_id}",
+        "personnel_number": f"P-{suffix}",
         "full_name": "Иванов Иван",
-        "student_card": f"B-{group_id}",
+        "student_card": f"B-{suffix}",
         "snils": "",
         **changes,
     }
 
 
-def excel(*rows, omit=()):
+def excel(*rows, with_group_ids=False):
     # Reverse the actual report order and include an unused column.
-    fields = [name for name in reversed(REQUIRED_COLUMNS) if name not in omit]
+    columns = dict(reversed(REQUIRED_COLUMNS.items()))
+    if with_group_ids:
+        columns["group_id"] = "ID группы"
     book = Workbook()
     sheet = book.active
     sheet.append(["Контингент"])
-    sheet.append(
-        ["Неиспользуемые данные", *(REQUIRED_COLUMNS[name] for name in fields)]
-    )
+    sheet.append(["Неиспользуемые данные", *columns.values()])
     for data in rows:
-        sheet.append(["служебное поле", *(data[name] for name in fields)])
+        sheet.append(["служебное поле", *(data[name] for name in columns)])
     result = BytesIO()
     book.save(result)
     return result.getvalue()
@@ -98,24 +98,25 @@ def test_preview_selective_apply_and_repeat(import_client, url, institute):
     data = excel(row(), row("201"), row("202", institute="Нет в справочнике"))
     preview = send(import_client, url, data)
     assert preview.status_code == 200
-    assert set(preview.context_data["plan"].groups) == {"200", "201"}
+    assert set(preview.context_data["plan"].groups) == {"ит-200", "ит-201"}
     assert "Нет в справочнике" in preview.content.decode()
     assert not StudyGroup.objects.exists()
     assert not PreRegisteredStudent.objects.exists()
     assert not Direction.objects.exists()
 
     applied = send(
-        import_client, url, data, "apply", preview.context_data["token"], ["200"]
+        import_client, url, data, "apply", preview.context_data["token"], ["ит-200"]
     )
     assert applied.status_code == 200
     group = StudyGroup.objects.get()
-    assert group.external_group_id == "200"
+    assert group.name == "ИТ-200"
+    assert group.external_group_id == ""
     assert PreRegisteredStudent.objects.get().group == group
     again = send(import_client, url, data)
-    assert again.context_data["plan"].groups["200"].status == "unchanged"
-    assert again.context_data["plan"].groups["200"].counts["unchanged"] == 1
+    assert again.context_data["plan"].groups["ит-200"].status == "unchanged"
+    assert again.context_data["plan"].groups["ит-200"].counts["unchanged"] == 1
     applied = send(
-        import_client, url, data, "apply", again.context_data["token"], ["200"]
+        import_client, url, data, "apply", again.context_data["token"], ["ит-200"]
     )
     assert applied.context_data["result"]["groups"] == {"unchanged": 1}
     assert applied.context_data["result"]["students"] == {"unchanged": 1}
@@ -129,8 +130,8 @@ def test_matches_only_linked_department_names(import_client, url, institute):
     )
     preview = send(import_client, url, data)
     plan = preview.context_data["plan"]
-    assert set(plan.groups) == {"200"}
-    assert plan.groups["200"].fields["institute_id"] == institute.pk
+    assert set(plan.groups) == {"ит-200"}
+    assert plan.groups["ит-200"].fields["institute_id"] == institute.pk
     assert plan.unknown_institutes == {institute.name: 1, "Child Dept": 1}
 
     Institute.objects.create(
@@ -144,7 +145,7 @@ def test_matches_only_linked_department_names(import_client, url, institute):
     assert "найдено несколько институтов" in preview.content.decode()
 
 
-def test_claim_updates_group_and_moves_account(
+def test_match_by_name_updates_group_and_moves_account(
     import_client, url, institute, make_user
 ):
     direction = Direction.objects.create(
@@ -152,6 +153,7 @@ def test_claim_updates_group_and_moves_account(
     )
     target = StudyGroup.objects.create(
         name="ИТ-200",
+        external_group_id="saved-id",
         code="ИТ-2026-200",
         direction=direction,
         institute=institute,
@@ -181,10 +183,10 @@ def test_claim_updates_group_and_moves_account(
     )
     data = excel(row(level="базовое высшее образование"))
     preview = send(import_client, url, data)
-    assert preview.context_data["plan"].groups["200"].status == "claim"
+    assert preview.context_data["plan"].groups["ит-200"].status == "update"
     assert "Старая группа" in preview.content.decode()
     applied = send(
-        import_client, url, data, "apply", preview.context_data["token"], ["200"]
+        import_client, url, data, "apply", preview.context_data["token"], ["ит-200"]
     )
     assert applied.status_code == 200
     target.refresh_from_db()
@@ -192,13 +194,13 @@ def test_claim_updates_group_and_moves_account(
     registration.refresh_from_db()
     untouched.refresh_from_db()
     direction.refresh_from_db()
-    assert target.external_group_id == "200"
+    assert target.external_group_id == "saved-id"
     assert registration.group == account.study_group == target
     assert untouched.group == old
     assert direction.level == "бакалавриат"
 
 
-def test_levels_and_colliding_group_ids(import_client, url, institute):
+def test_levels_and_duplicate_group_names(import_client, url, institute):
     old_direction = Direction.objects.create(
         pk="09.03.01", name="Информатика", level="бакалавриат"
     )
@@ -206,6 +208,12 @@ def test_levels_and_colliding_group_ids(import_client, url, institute):
         name="ИТ-200",
         code="ИТ-2026-200",
         external_group_id="old",
+        direction=old_direction,
+        institute=institute,
+    )
+    StudyGroup.objects.create(
+        name="ит-200",
+        external_group_id="another-id",
         direction=old_direction,
         institute=institute,
     )
@@ -217,10 +225,15 @@ def test_levels_and_colliding_group_ids(import_client, url, institute):
     )
     preview = send(import_client, url, data)
     plan = preview.context_data["plan"]
-    assert set(plan.groups) == {"201", "202", "203"}
+    assert set(plan.groups) == {"ит-201", "ит-202", "ит-203"}
     assert len(plan.group_warnings) == len(plan.direction_warnings) == 1
     applied = send(
-        import_client, url, data, "apply", preview.context_data["token"], ["201", "202"]
+        import_client,
+        url,
+        data,
+        "apply",
+        preview.context_data["token"],
+        ["ит-201", "ит-202"],
     )
     assert applied.status_code == 200
     assert Direction.objects.get(pk="44.03.01").level == Direction.Level.BAKALAVRIAT
@@ -233,17 +246,17 @@ def test_apply_is_bound_to_preview_file_selection_and_state(
     data = excel(row())
     token = send(import_client, url, data).context_data["token"]
     for supplied, preview, groups in [
-        (data, "", ["200"]),
+        (data, "", ["ит-200"]),
         (data, token, ["not-previewed"]),
         (data, token, []),
-        (excel(row("201")), token, ["200"]),
+        (excel(row("201")), token, ["ит-200"]),
     ]:
         assert (
             send(import_client, url, supplied, "apply", preview, groups).status_code
             == 400
         )
     Direction.objects.create(pk="09.03.01", name="Вручную", level="специалитет")
-    assert send(import_client, url, data, "apply", token, ["200"]).status_code == 400
+    assert send(import_client, url, data, "apply", token, ["ит-200"]).status_code == 400
     assert not StudyGroup.objects.exists()
 
 
@@ -260,10 +273,92 @@ def test_requires_superuser_and_csrf(client, url, operator, make_user):
     assert send(secured, url, excel(row())).status_code == 403
 
 
-def test_requires_group_id_column(import_client, url):
-    preview = send(import_client, url, excel(row(), omit=["group_id"]))
-    assert preview.status_code == 400
-    assert "ID группы" in preview.content.decode()
+def test_merges_rows_by_group_name_despite_different_ids_and_metadata(
+    import_client, url, institute
+):
+    direction = Direction.objects.create(
+        pk="09.03.01", name="Информатика", level="бакалавриат"
+    )
+    group = StudyGroup.objects.create(
+        name="ИТ-200",
+        profile="Сохранённый профиль",
+        external_group_id="old",
+        direction=direction,
+        institute=institute,
+    )
+    data = excel(
+        row(profile="Первый профиль"),
+        row("201", group_name="  ит-200 ", profile="Второй профиль"),
+        with_group_ids=True,
+    )
+    preview = send(import_client, url, data)
+    plan = preview.context_data["plan"]
+    assert set(plan.groups) == {"ит-200"}
+    assert plan.groups["ит-200"].counts["create"] == 2
+    assert "Профиль" in preview.content.decode()
+    applied = send(
+        import_client, url, data, "apply", preview.context_data["token"], ["ит-200"]
+    )
+    assert applied.status_code == 200
+    group.refresh_from_db()
+    assert group.profile == "Сохранённый профиль"
+    assert group.external_group_id == "old"
+    assert PreRegisteredStudent.objects.filter(group=group).count() == 2
+
+
+def test_new_groups_use_name_and_most_common_metadata(import_client, url, institute):
+    data = excel(
+        row(profile="Редкий профиль", level="бакалавриат"),
+        row(
+            "201",
+            group_name="ИТ-200",
+            group_code="ИТ-2026-200",
+            profile="Частый профиль",
+            level="базовое высшее образование",
+        ),
+        row(
+            "202",
+            group_name="ИТ-200",
+            group_code="ИТ-2026-200",
+            profile="Частый профиль",
+            level="базовое высшее образование",
+        ),
+        row("203", group_id="200"),
+        with_group_ids=True,
+    )
+    preview = send(import_client, url, data)
+    assert set(preview.context_data["plan"].groups) == {"ит-200", "ит-203"}
+    assert preview.context_data["plan"].groups["ит-200"].counts["create"] == 3
+    applied = send(
+        import_client,
+        url,
+        data,
+        "apply",
+        preview.context_data["token"],
+        ["ит-200", "ит-203"],
+    )
+    assert applied.status_code == 200
+    assert StudyGroup.objects.get(name="ИТ-200").profile == "Частый профиль"
+    assert StudyGroup.objects.count() == 2
+    assert Direction.objects.get(pk="09.03.01").level == Direction.Level.BAKALAVRIAT
+
+
+def test_same_group_name_at_different_institutes_is_blocked(
+    import_client, url, institute, departments
+):
+    Institute.objects.create(
+        code="OTHER",
+        name="Another Institute",
+        department=departments["child"],
+        position=2,
+    )
+    preview = send(
+        import_client,
+        url,
+        excel(row(), row("201", group_name="ит-200", institute="Child Dept")),
+    )
+    assert not preview.context_data["plan"].groups
+    assert "указано у разных институтов" in preview.content.decode()
 
 
 def test_write_failure_rolls_back_groups_and_directions(
@@ -276,7 +371,7 @@ def test_write_failure_rolls_back_groups_and_directions(
         raise IntegrityError("injected insert failure")
 
     monkeypatch.setattr(PreRegisteredStudent.objects, "bulk_create", fail)
-    applied = send(import_client, url, data, "apply", token, ["200"])
+    applied = send(import_client, url, data, "apply", token, ["ит-200"])
     assert applied.status_code == 409
     assert not StudyGroup.objects.exists()
     assert not Direction.objects.exists()
