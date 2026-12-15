@@ -17,7 +17,7 @@ class ContingentStudentRepository:
 
     def _membership_qs(self, semester_id: int, *, with_project: bool = False):
         """QuerySet членства в команде семестра для Prefetch."""
-        qs = TeamSemesterMember.objects.filter(semester_id=semester_id)
+        qs = TeamSemesterMember.objects.filter(team_semester__semester_id=semester_id)
         if with_project:
             return qs.select_related(
                 "team_semester__team",

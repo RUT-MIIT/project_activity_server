@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 
@@ -367,6 +368,20 @@ class TeamSemester(models.Model):
             ),
         ]
 
+    def save(self, *args, **kwargs) -> None:
+        is_creating = self._state.adding
+        update_fields = kwargs.get("update_fields")
+        should_sync_members = (
+            update_fields is None
+            or "semester" in update_fields
+            or "semester_id" in update_fields
+        )
+        super().save(*args, **kwargs)
+        if not is_creating and self.pk and self.semester_id and should_sync_members:
+            self.members.exclude(semester_id=self.semester_id).update(
+                semester_id=self.semester_id
+            )
+
     def __str__(self) -> str:
         return f"{self.team} — {self.semester}"
 
@@ -426,6 +441,24 @@ class TeamSemesterMember(models.Model):
                 name="unique_user_semester_team",
             ),
         ]
+
+    def clean(self) -> None:
+        if self.team_semester_id:
+            self.semester_id = self.team_semester.semester_id
+        if self.user_id and self.semester_id:
+            conflict = (
+                TeamSemesterMember.objects.filter(
+                    user_id=self.user_id,
+                    semester_id=self.semester_id,
+                )
+                .exclude(pk=self.pk)
+                .exists()
+            )
+            if conflict:
+                raise ValidationError(
+                    "Пользователь уже состоит в команде в этом семестре."
+                )
+        super().clean()
 
     def save(self, *args, **kwargs) -> None:
         if self.team_semester_id:

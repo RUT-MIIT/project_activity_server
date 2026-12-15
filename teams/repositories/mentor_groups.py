@@ -78,7 +78,7 @@ class MentorGroupsRepository:
             PreRegisteredStudent.objects.filter(
                 group_id=OuterRef("pk"),
                 role_id="student",
-                user__team_semester_memberships__semester_id=semester_id,
+                user__team_semester_memberships__team_semester__semester_id=semester_id,
             )
             .values("group_id")
             .annotate(count=Count("pk", distinct=True))
@@ -90,7 +90,7 @@ class MentorGroupsRepository:
                 role_id="student",
                 is_active=True,
                 is_placeholder=False,
-                team_semester_memberships__semester_id=semester_id,
+                team_semester_memberships__team_semester__semester_id=semester_id,
             )
             .annotate(
                 _linked=Exists(

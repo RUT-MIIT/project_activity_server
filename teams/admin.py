@@ -1,4 +1,6 @@
+from django import forms
 from django.contrib import admin, messages
+from django.db.models import Q
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 
@@ -262,8 +264,66 @@ class AdminMixedTeamCreateAdmin(admin.ModelAdmin):
         )
 
 
+class TeamSemesterAdminForm(forms.ModelForm):
+    """Форма редактирования команды в семестре с проверкой конфликтов участников."""
+
+    class Meta:
+        model = TeamSemester
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        semester = cleaned.get("semester")
+        captain = cleaned.get("captain")
+        if semester is None:
+            return cleaned
+
+        exclude_ts_id = self.instance.pk
+        if captain is not None:
+            captain_conflict = (
+                TeamSemesterMember.objects.filter(user_id=captain.pk)
+                .filter(
+                    Q(semester_id=semester.pk)
+                    | Q(team_semester__semester_id=semester.pk)
+                )
+                .exclude(team_semester_id=exclude_ts_id)
+                .exists()
+            )
+            if captain_conflict:
+                self.add_error(
+                    "captain",
+                    "Капитан уже состоит в другой команде в выбранном семестре.",
+                )
+
+        if self.instance.pk and semester.pk != self.instance.semester_id:
+            member_user_ids = list(
+                self.instance.members.values_list("user_id", flat=True)
+            )
+            if member_user_ids:
+                conflicting_members = list(
+                    TeamSemesterMember.objects.filter(user_id__in=member_user_ids)
+                    .filter(
+                        Q(semester_id=semester.pk)
+                        | Q(team_semester__semester_id=semester.pk)
+                    )
+                    .exclude(team_semester_id=self.instance.pk)
+                    .select_related("user")
+                )
+                if conflicting_members:
+                    names = ", ".join(
+                        item.user.get_full_name() or item.user.email
+                        for item in conflicting_members
+                    )
+                    raise forms.ValidationError(
+                        "Нельзя сменить семестр: следующие участники уже состоят "
+                        f"в другой команде в выбранном семестре: {names}."
+                    )
+        return cleaned
+
+
 @admin.register(TeamSemester)
 class TeamSemesterAdmin(admin.ModelAdmin):
+    form = TeamSemesterAdminForm
     list_display = (
         "id",
         "team",
@@ -317,9 +377,34 @@ class TeamSemesterAdmin(admin.ModelAdmin):
         return ", ".join(emails) if emails else "—"
 
     def save_related(self, request, form, formsets, change):
-        """После сохранения M2M синхронизирует основной FK mentor."""
+        """Синхронизирует основного наставника и гарантирует членство капитана."""
         super().save_related(request, form, formsets, change)
-        sync_team_semester_primary_mentor(form.instance)
+        team_semester = form.instance
+        sync_team_semester_primary_mentor(team_semester)
+
+        if team_semester.captain_id:
+            if change and "captain" in form.changed_data:
+                TeamSemesterMember.objects.filter(
+                    team_semester=team_semester,
+                    role=TeamSemesterMember.Role.LEADER,
+                ).exclude(user_id=team_semester.captain_id).update(
+                    role=TeamSemesterMember.Role.MEMBER
+                )
+            captain_member, created = TeamSemesterMember.objects.get_or_create(
+                team_semester=team_semester,
+                user_id=team_semester.captain_id,
+                defaults={
+                    "semester_id": team_semester.semester_id,
+                    "role": TeamSemesterMember.Role.LEADER,
+                },
+            )
+            if not created and (
+                captain_member.role != TeamSemesterMember.Role.LEADER
+                or captain_member.semester_id != team_semester.semester_id
+            ):
+                captain_member.role = TeamSemesterMember.Role.LEADER
+                captain_member.semester_id = team_semester.semester_id
+                captain_member.save(update_fields=["role", "semester"])
 
 
 @admin.register(TeamSemesterMember)
@@ -331,7 +416,9 @@ class TeamSemesterMemberAdmin(admin.ModelAdmin):
         "user__email",
         "user__last_name",
     )
-    autocomplete_fields = ("team_semester", "user", "semester")
+    autocomplete_fields = ("team_semester", "user")
+    readonly_fields = ("semester", "joined_at")
+    fields = ("team_semester", "user", "role", "semester", "joined_at")
 
 
 @admin.register(TeamJoinRequest)

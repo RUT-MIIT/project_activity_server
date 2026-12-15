@@ -972,6 +972,90 @@ class TestInstituteResponsibleTeamsAndStudents:
         }
         assert student["mentors"][0]["id"] == mentor.id
 
+    def test_list_students_returns_team_and_project_for_all_members_even_on_stale_member_semester(
+        self,
+        roles,
+        make_user,
+        api_client,
+        semester,
+        study_groups,
+        statuses,
+    ):
+        other_semester = Semester.objects.create(
+            code="s-stale", name="Старый семестр", position=99
+        )
+        project = ProjectApplication.objects.create(
+            title="Общий проект",
+            status=statuses["approved"],
+            semester=semester,
+        )
+
+        captain = make_user(role_code="student", email="stale-cap@example.com")
+        captain.last_name = "Капитан"
+        captain.study_group = study_groups["active"]
+        captain.save(update_fields=["last_name", "study_group"])
+
+        pr_member = make_user(role_code="student", email="stale-pr@example.com")
+        pr_member.last_name = "ПредрегУчастник"
+        pr_member.study_group = study_groups["active"]
+        pr_member.save(update_fields=["last_name", "study_group"])
+        PreRegisteredStudent.objects.create(
+            last_name="ПредрегУчастник",
+            first_name="Студент",
+            student_card="SC-STALE",
+            snils="55555555555",
+            personnel_number="PN-STALE",
+            group=study_groups["active"],
+            user=pr_member,
+        )
+
+        direct_member = make_user(role_code="student", email="stale-dir@example.com")
+        direct_member.last_name = "ПрямойУчастник"
+        direct_member.study_group = study_groups["active"]
+        direct_member.save(update_fields=["last_name", "study_group"])
+
+        team_semester = _create_team_semester(
+            group=study_groups["active"],
+            semester=semester,
+            captain=captain,
+            name="Синхронизированная",
+            status=TeamSemester.Status.ASSEMBLED,
+            project=project,
+            members=[pr_member, direct_member],
+        )
+
+        # Имитируем рассинхрон PD-61 в БД: у не-капитанов застрял старый semester_id
+        TeamSemesterMember.objects.filter(
+            team_semester=team_semester,
+            role=TeamSemesterMember.Role.MEMBER,
+        ).update(semester_id=other_semester.id)
+
+        validator = make_user(role_code="institute_validator", with_department=True)
+        api_client.force_authenticate(user=validator)
+
+        resp = api_client.get(f"{BASE_URL}students/?semester_id={semester.id}")
+        assert resp.status_code == 200
+        by_name = {item["lastName"]: item for item in resp.data}
+
+        assert by_name["Капитан"]["teamName"] == "Синхронизированная"
+        assert by_name["Капитан"]["teamRole"] == "leader"
+        assert by_name["Капитан"]["project"]["id"] == project.id
+
+        for member_name in ("ПредрегУчастник", "ПрямойУчастник"):
+            assert by_name[member_name]["teamName"] == "Синхронизированная"
+            assert by_name[member_name]["teamRole"] == "member"
+            assert by_name[member_name]["project"]["id"] == project.id
+
+        # Счётчик studentsInTeamsCount в groups-overview также учитывает всех 3 участников
+        overview_resp = api_client.get(
+            f"{BASE_URL}groups-overview/?semester_id={semester.id}"
+        )
+        assert overview_resp.status_code == 200
+        group_row = next(
+            item for item in overview_resp.data if item["id"] == study_groups["active"].id
+        )
+        assert group_row["studentsInTeamsCount"] == 3
+
     def test_export_students_returns_xlsx(
         self,
         roles,
