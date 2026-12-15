@@ -24,6 +24,11 @@ def _is_team_staff_or_mentor(user: User, team_semester: TeamSemester) -> bool:
     )
 
 
+def can_review_project_tasks(user: User, team_semester: TeamSemester) -> bool:
+    """Проверяет, является ли пользователь проверяющим задач команды (наставник, admin, ЦПДС)."""
+    return _is_team_staff_or_mentor(user, team_semester)
+
+
 def _is_task_manager(user: User, team_semester: TeamSemester) -> bool:
     return team_semester.captain_id == user.pk or _is_team_staff_or_mentor(
         user, team_semester

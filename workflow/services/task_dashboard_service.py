@@ -6,14 +6,22 @@ from collections import defaultdict
 from datetime import date
 from typing import Any
 
-from workflow.constants import ARCHIVED_STATUS_ID, DONE_STATUS_ID
+from workflow.constants import (
+    ARCHIVED_STATUS_ID,
+    DONE_STATUS_ID,
+    IN_REVIEW_STATUS_ID,
+)
 from workflow.domain.exceptions import (
     WorkflowNotFoundError,
     WorkflowPermissionError,
     WorkflowValidationError,
 )
+from workflow.domain.progress import calculate_progress_percent
 from workflow.domain.stage_sets import resolve_project_stage_set
-from workflow.domain.task_access import can_view_project_task
+from workflow.domain.task_access import (
+    can_review_project_tasks,
+    can_view_project_task,
+)
 from workflow.dto.dashboard import (
     ProjectDashboardDTO,
     ProjectDashboardStageProgressDTO,
@@ -28,13 +36,6 @@ from workflow.repositories.dashboard_repository import WorkflowDashboardReposito
 from workflow.repositories.reference_repository import WorkflowReferenceRepository
 
 
-def _calculate_progress_percent(completed_tasks: int, total_tasks: int) -> int:
-    """Вычисляет целочисленный процент выполнения (0 при отсутствии задач)."""
-    if total_tasks <= 0:
-        return 0
-    return round(completed_tasks * 100 / total_tasks)
-
-
 def _my_task_sort_key(task: ProjectTask) -> tuple[int, int, date, int, int]:
     """Сортирует задачи: активные выше выполненных, затем по ближайшему сроку и обязательности."""
     return (
@@ -44,6 +45,48 @@ def _my_task_sort_key(task: ProjectTask) -> tuple[int, int, date, int, int]:
         0 if task.is_required else 1,
         task.pk,
     )
+
+
+def build_dashboard_task_dtos(
+    tasks_raw: list[ProjectTask],
+    *,
+    board_repo: WorkflowBoardRepository,
+    dashboard_repo: WorkflowDashboardRepository,
+    can_toggle_completed: bool = True,
+) -> list[ProjectDashboardTaskDTO]:
+    """Пакетно собирает DTO карточек задач без N+1 запросов."""
+    if not tasks_raw:
+        return []
+    task_ids = [task.pk for task in tasks_raw]
+    assignees_map = board_repo.get_task_assignee_ids_map(task_ids)
+    areas_map = board_repo.get_task_activity_area_ids_map(task_ids)
+    comments_count_map = board_repo.get_task_comments_count_map(task_ids)
+    artifacts_count_map = board_repo.get_task_artifacts_count_map(task_ids)
+    subtasks_map = dashboard_repo.get_task_subtasks_map(task_ids)
+
+    result: list[ProjectDashboardTaskDTO] = []
+    for task in tasks_raw:
+        subtask_dtos = [
+            ProjectDashboardSubtaskDTO(
+                subtask,
+                can_toggle_completed=can_toggle_completed,
+            )
+            for subtask in sorted(
+                subtasks_map.get(task.pk, []),
+                key=subtask_sort_key,
+            )
+        ]
+        result.append(
+            ProjectDashboardTaskDTO(
+                task,
+                assignee_ids=assignees_map.get(task.pk, []),
+                activity_area_ids=areas_map.get(task.pk, []),
+                comments_count=comments_count_map.get(task.pk, 0),
+                artifacts_count=artifacts_count_map.get(task.pk, 0),
+                subtasks=subtask_dtos,
+            )
+        )
+    return result
 
 
 class ProjectTaskDashboardService:
@@ -129,7 +172,7 @@ class ProjectTaskDashboardService:
                 item,
                 total_tasks=stage_totals[item.stage_id],
                 completed_tasks=stage_completed[item.stage_id],
-                progress_percent=_calculate_progress_percent(
+                progress_percent=calculate_progress_percent(
                     stage_completed[item.stage_id], stage_totals[item.stage_id]
                 ),
             )
@@ -141,54 +184,36 @@ class ProjectTaskDashboardService:
         team_progress = ProjectDashboardTeamProgressDTO(
             total_tasks=overall_total,
             completed_tasks=overall_completed,
-            progress_percent=_calculate_progress_percent(
+            progress_percent=calculate_progress_percent(
                 overall_completed, overall_total
             ),
         )
 
-        non_archived_ids = [task.pk for task in non_archived_tasks]
-        assigned_task_ids = self.dashboard_repo.get_assigned_task_ids(
-            non_archived_ids, actor.pk
-        )
-        my_tasks_raw = sorted(
-            (task for task in non_archived_tasks if task.pk in assigned_task_ids),
-            key=_my_task_sort_key,
-        )
-
-        my_tasks: list[ProjectDashboardTaskDTO] = []
-        if my_tasks_raw:
-            my_task_ids = [task.pk for task in my_tasks_raw]
-            assignees_map = self.board_repo.get_task_assignee_ids_map(my_task_ids)
-            areas_map = self.board_repo.get_task_activity_area_ids_map(my_task_ids)
-            comments_count_map = self.board_repo.get_task_comments_count_map(
-                my_task_ids
+        if can_review_project_tasks(actor, team_semester):
+            my_tasks_raw = sorted(
+                (
+                    task
+                    for task in non_archived_tasks
+                    if task.status_id == IN_REVIEW_STATUS_ID
+                ),
+                key=_my_task_sort_key,
             )
-            artifacts_count_map = self.board_repo.get_task_artifacts_count_map(
-                my_task_ids
+        else:
+            non_archived_ids = [task.pk for task in non_archived_tasks]
+            assigned_task_ids = self.dashboard_repo.get_assigned_task_ids(
+                non_archived_ids, actor.pk
             )
-            subtasks_map = self.dashboard_repo.get_task_subtasks_map(my_task_ids)
+            my_tasks_raw = sorted(
+                (task for task in non_archived_tasks if task.pk in assigned_task_ids),
+                key=_my_task_sort_key,
+            )
 
-            for task in my_tasks_raw:
-                subtask_dtos = [
-                    ProjectDashboardSubtaskDTO(
-                        subtask,
-                        can_toggle_completed=True,
-                    )
-                    for subtask in sorted(
-                        subtasks_map.get(task.pk, []),
-                        key=subtask_sort_key,
-                    )
-                ]
-                my_tasks.append(
-                    ProjectDashboardTaskDTO(
-                        task,
-                        assignee_ids=assignees_map.get(task.pk, []),
-                        activity_area_ids=areas_map.get(task.pk, []),
-                        comments_count=comments_count_map.get(task.pk, 0),
-                        artifacts_count=artifacts_count_map.get(task.pk, 0),
-                        subtasks=subtask_dtos,
-                    )
-                )
+        my_tasks = build_dashboard_task_dtos(
+            my_tasks_raw,
+            board_repo=self.board_repo,
+            dashboard_repo=self.dashboard_repo,
+            can_toggle_completed=True,
+        )
 
         return ProjectDashboardDTO(
             team_semester_id=team_semester.pk,

@@ -3,6 +3,7 @@ from django.urls import path
 from workflow.views import (
     ActivityAreaListView,
     EventTypeListView,
+    MentorTeamListView,
     ProjectTaskArtifactDownloadView,
     ProjectTaskArtifactListCreateView,
     ProjectTaskBoardView,
@@ -17,6 +18,7 @@ from workflow.views import (
     ProjectTaskUpdateView,
     ProjectTeamArtifactListView,
     ProjectTeamRecentArtifactListView,
+    StudentWorkflowSummaryView,
     TaskStatusListView,
     TeamActivityView,
     TeamSemesterEventListView,
@@ -30,6 +32,8 @@ from workflow.views import (
 app_name = "workflow"
 
 urlpatterns = [
+    path("mentor/teams/", MentorTeamListView.as_view(), name="mentor-teams"),
+    path("student/summary/", StudentWorkflowSummaryView.as_view(), name="student-summary"),
     path("task-statuses/", TaskStatusListView.as_view(), name="task-statuses"),
     path("activity-areas/", ActivityAreaListView.as_view(), name="activity-areas"),
     path("event-types/", EventTypeListView.as_view(), name="event-types"),

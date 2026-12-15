@@ -14,21 +14,20 @@ from workflow.domain.exceptions import (
     WorkflowPermissionError,
     WorkflowValidationError,
 )
+from workflow.domain.progress import calculate_progress_percent
 from workflow.domain.task_access import can_view_project_task
 from workflow.dto.artifact import TeamArtifactDTO
-from workflow.dto.dashboard import ProjectDashboardSubtaskDTO, ProjectDashboardTaskDTO
 from workflow.dto.member import (
     MemberCommentDTO,
     MemberProgressDTO,
     WorkflowMemberInfoDTO,
 )
-from workflow.dto.subtask import subtask_sort_key
 from workflow.repositories.board_repository import WorkflowBoardRepository
 from workflow.repositories.dashboard_repository import WorkflowDashboardRepository
 from workflow.repositories.member_repository import WorkflowMemberRepository
 from workflow.services.task_dashboard_service import (
-    _calculate_progress_percent,
     _my_task_sort_key,
+    build_dashboard_task_dtos,
 )
 
 
@@ -80,10 +79,15 @@ class WorkflowMemberInfoService:
         progress = MemberProgressDTO(
             total_tasks=len(member_tasks),
             completed_tasks=completed,
-            progress_percent=_calculate_progress_percent(completed, len(member_tasks)),
+            progress_percent=calculate_progress_percent(completed, len(member_tasks)),
         )
 
-        task_dtos = self._build_task_dtos(member_tasks)
+        task_dtos = build_dashboard_task_dtos(
+            member_tasks,
+            board_repo=self.board_repo,
+            dashboard_repo=self.dashboard_repo,
+            can_toggle_completed=False,
+        )
 
         artifacts_total, artifacts = self.member_repo.get_member_artifacts(
             team_semester_id=team_semester.pk,
@@ -108,29 +112,3 @@ class WorkflowMemberInfoService:
             comments_total=comments_total,
             comments=[MemberCommentDTO(c) for c in comments],
         )
-
-    def _build_task_dtos(self, member_tasks: list) -> list[ProjectDashboardTaskDTO]:
-        if not member_tasks:
-            return []
-        task_ids = [task.pk for task in member_tasks]
-        assignees_map = self.board_repo.get_task_assignee_ids_map(task_ids)
-        areas_map = self.board_repo.get_task_activity_area_ids_map(task_ids)
-        comments_count_map = self.board_repo.get_task_comments_count_map(task_ids)
-        artifacts_count_map = self.board_repo.get_task_artifacts_count_map(task_ids)
-        subtasks_map = self.dashboard_repo.get_task_subtasks_map(task_ids)
-        return [
-            ProjectDashboardTaskDTO(
-                task,
-                assignee_ids=assignees_map.get(task.pk, []),
-                activity_area_ids=areas_map.get(task.pk, []),
-                comments_count=comments_count_map.get(task.pk, 0),
-                artifacts_count=artifacts_count_map.get(task.pk, 0),
-                subtasks=[
-                    ProjectDashboardSubtaskDTO(subtask, can_toggle_completed=False)
-                    for subtask in sorted(
-                        subtasks_map.get(task.pk, []), key=subtask_sort_key
-                    )
-                ],
-            )
-            for task in member_tasks
-        ]

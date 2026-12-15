@@ -57,6 +57,8 @@ from workflow.serializers import (
 )
 from workflow.services.event_service import WorkflowEventService
 from workflow.services.member_info_service import WorkflowMemberInfoService
+from workflow.services.mentor_teams_service import MentorTeamsService
+from workflow.services.student_summary_service import StudentSummaryService
 from workflow.services.task_artifact_service import ProjectTaskArtifactService
 from workflow.services.task_board_service import ProjectTaskBoardService
 from workflow.services.task_comment_service import ProjectTaskCommentService
@@ -407,6 +409,67 @@ _PROJECT_DASHBOARD_RESPONSE_SCHEMA = inline_serializer(
         "my_tasks": type(_PROJECT_DASHBOARD_TASK_SCHEMA)(many=True),
         "team_progress": _PROJECT_DASHBOARD_TEAM_PROGRESS_SCHEMA,
         "stages_progress": type(_PROJECT_DASHBOARD_STAGE_PROGRESS_SCHEMA)(many=True),
+    },
+)
+
+_MENTOR_TEAM_SUMMARY_SCHEMA = inline_serializer(
+    name="MentorTeamSummary",
+    fields={
+        "id": serializers.IntegerField(),
+        "team_id": serializers.IntegerField(),
+        "name": serializers.CharField(),
+        "status": serializers.ChoiceField(choices=TeamSemester.Status.values),
+        "has_project": serializers.BooleanField(),
+        "study_group": inline_serializer(
+            name="MentorTeamSummaryStudyGroup",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "name": serializers.CharField(),
+            },
+        ),
+        "project": _WORKFLOW_TEAM_PROJECT_SCHEMA,
+        "members": type(_WORKFLOW_TEAM_MEMBER_SCHEMA)(many=True),
+        "tasks_stats": inline_serializer(
+            name="MentorTeamTasksStats",
+            fields={
+                "total_tasks": serializers.IntegerField(),
+                "completed_tasks": serializers.IntegerField(),
+                "in_review_tasks": serializers.IntegerField(),
+                "progress_percent": serializers.IntegerField(),
+            },
+        ),
+    },
+)
+
+_STUDENT_WORKFLOW_SUMMARY_SCHEMA = inline_serializer(
+    name="StudentWorkflowSummary",
+    fields={
+        "semester": _WORKFLOW_TEAM_SEMESTER_SCHEMA,
+        "team": inline_serializer(
+            name="StudentSummaryTeam",
+            allow_null=True,
+            fields={
+                "id": serializers.IntegerField(),
+                "team_id": serializers.IntegerField(),
+                "name": serializers.CharField(),
+                "status": serializers.ChoiceField(choices=TeamSemester.Status.values),
+                "is_captain": serializers.BooleanField(),
+                "has_project": serializers.BooleanField(),
+                "project": _WORKFLOW_TEAM_PROJECT_SCHEMA,
+                "members": type(_WORKFLOW_TEAM_MEMBER_SCHEMA)(many=True),
+            },
+        ),
+        "team_progress": _PROJECT_DASHBOARD_TEAM_PROGRESS_SCHEMA,
+        "my_progress": inline_serializer(
+            name="StudentSummaryMyProgress",
+            fields={
+                "total_tasks": serializers.IntegerField(),
+                "completed_tasks": serializers.IntegerField(),
+                "progress_percent": serializers.IntegerField(),
+            },
+        ),
+        "my_tasks": type(_PROJECT_DASHBOARD_TASK_SCHEMA)(many=True),
     },
 )
 
@@ -850,6 +913,63 @@ class ProjectTaskDashboardView(GenericAPIView):
             )
 
         return Response(dashboard_dto.to_dict(), status=status.HTTP_200_OK)
+
+
+class MentorTeamListView(GenericAPIView):
+    serializer_class = type(_MENTOR_TEAM_SUMMARY_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="semester_id",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="ID семестра, 'actual' (по умолчанию) или 'next'",
+            )
+        ],
+        responses={200: type(_MENTOR_TEAM_SUMMARY_SCHEMA)(many=True)},
+    )
+    def get(self, request):
+        with _map_domain_errors():
+            items = MentorTeamsService().list_my_teams(
+                actor=request.user,
+                semester_id_raw=request.query_params.get("semester_id"),
+            )
+
+        return Response(
+            [item.to_dict() for item in items],
+            status=status.HTTP_200_OK,
+        )
+
+
+class StudentWorkflowSummaryView(GenericAPIView):
+    serializer_class = type(_STUDENT_WORKFLOW_SUMMARY_SCHEMA)
+    pagination_class = None
+    filter_backends: list[Any] = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="semester_id",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="ID семестра, 'actual' (по умолчанию) или 'next'",
+            )
+        ],
+        responses={200: _STUDENT_WORKFLOW_SUMMARY_SCHEMA},
+    )
+    def get(self, request):
+        with _map_domain_errors():
+            summary_dto = StudentSummaryService().get_summary(
+                actor=request.user,
+                semester_id_raw=request.query_params.get("semester_id"),
+            )
+
+        return Response(summary_dto.to_dict(), status=status.HTTP_200_OK)
 
 
 class ProjectTaskCreateView(GenericAPIView):

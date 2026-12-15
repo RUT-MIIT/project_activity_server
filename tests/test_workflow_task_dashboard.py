@@ -18,7 +18,13 @@ from accounts.models import (
     User,
 )
 from showcase.models import Institute, ProjectApplication
-from teams.models import Direction, StudyGroup, Team, TeamSemester
+from teams.models import (
+    Direction,
+    StudyGroup,
+    StudyGroupSemester,
+    Team,
+    TeamSemester,
+)
 from workflow.models import (
     ActivityArea,
     ProjectStage,
@@ -1014,3 +1020,175 @@ def test_dashboard_materializes_and_sorts_required_subtasks(dashboard_case):
     assert card["subtasks_count"] == 3
     assert card["completed_subtasks_count"] == 0
     assert ProjectTaskEvent.objects.filter(task=task).count() == 0
+
+
+def test_dashboard_reviewer_roles_receive_in_review_tasks_in_my_tasks(dashboard_case):
+    entry = dashboard_case["entry"]
+    stage1 = dashboard_case["stage1"]
+    outside_stage = dashboard_case["outside_stage"]
+    captain = dashboard_case["captain"]
+    member = dashboard_case["member"]
+    mentor_role, _ = Role.objects.get_or_create(
+        code="mentor", defaults={"name": "Mentor"}
+    )
+    group_mentor = User.objects.create(
+        email="dash-group-mentor@example.com",
+        first_name="Групповой",
+        role=mentor_role,
+    )
+    sgs = StudyGroupSemester.objects.create(
+        study_group=entry.team.home_study_group,
+        semester=entry.semester,
+    )
+    sgs.mentors.add(group_mentor)
+
+    # Задачи в других статусах не должны попадать в my_tasks проверяющих
+    ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=1,
+        created_by=captain,
+        title="Запланированная",
+        description="Не показывать",
+    )
+    ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=2,
+        created_by=captain,
+        title="В работе",
+        description="Не показывать",
+    )
+    ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=4,
+        created_by=captain,
+        title="Выполнена",
+        description="Не показывать",
+    )
+    ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=5,
+        created_by=captain,
+        title="Архивная",
+        description="Не показывать",
+    )
+
+    # Задачи на проверке (status_id=3)
+    review_later = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=3,
+        created_by=captain,
+        title="На проверке поздняя",
+        description="Скрытое описание",
+        due_date=date(2026, 6, 15),
+    )
+    review_later.assignees.add(member)
+
+    review_no_due_required = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=outside_stage,
+        status_id=3,
+        created_by=captain,
+        title="На проверке обязательная без срока",
+        description="Скрытое описание",
+        is_required=True,
+    )
+    review_no_due_required.assignees.add(captain)
+
+    review_soon = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=3,
+        created_by=captain,
+        title="На проверке ближайшая",
+        description="Скрытое описание",
+        due_date=date(2026, 6, 1),
+    )
+    review_soon.assignees.add(member)
+    ProjectTaskSubtask.objects.create(
+        task=review_soon,
+        author=member,
+        text="Проверить артефакт",
+        is_completed=True,
+        completed_by=member,
+    )
+
+    url = _dashboard_url(entry.pk)
+    expected_titles = [
+        "На проверке ближайшая",
+        "На проверке поздняя",
+        "На проверке обязательная без срока",
+    ]
+    for role_user in (
+        dashboard_case["mentor"],
+        group_mentor,
+        dashboard_case["admin"],
+        dashboard_case["cpds"],
+    ):
+        resp = _client_for(role_user).get(url)
+        assert resp.status_code == 200
+        my_tasks = resp.data["my_tasks"]
+        assert [t["title"] for t in my_tasks] == expected_titles
+        assert all("description" not in t for t in my_tasks)
+        assert my_tasks[0]["subtasks"][0]["can_toggle_completed"] is True
+
+    # institute_validator без назначения наставником не получает задачи в my_tasks
+    validator_resp = _client_for(dashboard_case["validator"]).get(url)
+    assert validator_resp.status_code == 200
+    assert validator_resp.data["my_tasks"] == []
+
+    # Капитан по-прежнему видит только назначенные себе задачи (а не чужую review_soon)
+    captain_resp = _client_for(captain).get(url)
+    assert captain_resp.status_code == 200
+    assert [t["id"] for t in captain_resp.data["my_tasks"]] == [
+        review_no_due_required.pk
+    ]
+
+
+def test_dashboard_warm_load_query_count_is_constant_for_mentor(dashboard_case):
+    entry = dashboard_case["entry"]
+    stage1 = dashboard_case["stage1"]
+    member = dashboard_case["member"]
+    mentor_client = _client_for(dashboard_case["mentor"])
+    url = _dashboard_url(entry.pk)
+
+    t1 = ProjectTask.objects.create(
+        team_semester=entry,
+        stage=stage1,
+        status_id=3,
+        created_by=member,
+        title="На проверке 1",
+        description="Описание",
+    )
+    t1.assignees.add(member)
+    ProjectTaskSubtask.objects.create(task=t1, author=member, text="Пункт 1")
+
+    assert mentor_client.get(url).status_code == 200
+    with CaptureQueriesContext(connection) as small_ctx:
+        small_resp = mentor_client.get(url)
+    assert small_resp.status_code == 200
+    assert len(small_resp.data["my_tasks"]) == 1
+
+    for i in range(10):
+        task = ProjectTask.objects.create(
+            team_semester=entry,
+            stage=stage1,
+            status_id=3,
+            created_by=member,
+            title=f"На проверке доп {i}",
+            description=f"Описание {i}",
+        )
+        task.assignees.add(member)
+        ProjectTaskComment.objects.create(task=task, author=member, text="Комментарий")
+        ProjectTaskSubtask.objects.create(task=task, author=member, text="Подзадача")
+
+    assert mentor_client.get(url).status_code == 200
+    with CaptureQueriesContext(connection) as large_ctx:
+        large_resp = mentor_client.get(url)
+    assert large_resp.status_code == 200
+    assert len(large_resp.data["my_tasks"]) == 11
+    assert len(large_ctx.captured_queries) == len(small_ctx.captured_queries)
