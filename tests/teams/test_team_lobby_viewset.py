@@ -6,7 +6,12 @@ from django.test.utils import CaptureQueriesContext
 import pytest
 from rest_framework.test import APIClient
 
-from accounts.models import ACTIVE_SEMESTER_SETTING_CODE, Semester, Settings
+from accounts.models import (
+    ACTIVE_SEMESTER_SETTING_CODE,
+    TEAM_FORMATION_OPEN_SETTING_CODE,
+    Semester,
+    Settings,
+)
 from showcase.models import (
     ApplicationInvolvedDepartment,
     ProjectApplication,
@@ -38,6 +43,10 @@ def semester(db):
     Settings.objects.update_or_create(
         code=ACTIVE_SEMESTER_SETTING_CODE,
         defaults={"value": semester.code, "description": ""},
+    )
+    Settings.objects.update_or_create(
+        code=TEAM_FORMATION_OPEN_SETTING_CODE,
+        defaults={"value": "true", "description": ""},
     )
     return semester
 

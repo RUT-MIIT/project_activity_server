@@ -15,6 +15,7 @@
 - Если у группы ровно один трек — он подставляется автоматически.
 - Поиск/приглашение: студенты из **всех групп всех треков** учебной группы капитана (`scope: "group_tracks"`).
 - `canCreateTeam` не смотрит слоты `recommendedTeamsCount` трека (временно отключено).
+- Когда глобальная настройка `team_formation_open` закрыта, `GET /api/teams/lobby/` и `GET /api/teams/my-team/` возвращают `"teamFormationOpen": false` (а `canCreateTeam`, `canLeave`, `canConfirmComposition`, `canDeleteTeam`, `canInvite`, `canKick` — `false`), а все студенческие мутации формирования команд возвращают `400` (`{"error": "Формирование команд сейчас закрыто"}`).
 - `tracks[].teamsCount` остаётся информативным.
 - В лобби список команд по-прежнему только своей группы.
 

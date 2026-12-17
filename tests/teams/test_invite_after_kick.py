@@ -4,7 +4,12 @@ from django.contrib.auth import get_user_model
 import pytest
 from rest_framework.test import APIClient
 
-from accounts.models import ACTIVE_SEMESTER_SETTING_CODE, Semester, Settings
+from accounts.models import (
+    ACTIVE_SEMESTER_SETTING_CODE,
+    TEAM_FORMATION_OPEN_SETTING_CODE,
+    Semester,
+    Settings,
+)
 from showcase.models import (
     ApplicationInvolvedDepartment,
     ProjectApplication,
@@ -30,6 +35,10 @@ def test_kicked_member_appears_in_invite_candidates(
     Settings.objects.update_or_create(
         code=ACTIVE_SEMESTER_SETTING_CODE,
         defaults={"value": semester.code, "description": ""},
+    )
+    Settings.objects.update_or_create(
+        code=TEAM_FORMATION_OPEN_SETTING_CODE,
+        defaults={"value": "true", "description": ""},
     )
     direction = Direction.objects.create(
         code="01.03.01",

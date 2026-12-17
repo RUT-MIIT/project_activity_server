@@ -358,6 +358,9 @@ class AcademicYear(models.Model):
 class Settings(models.Model):
     """Ключ–значение настроек приложения (редактируемые из админки / импортом)."""
 
+    _TRUE_VALUES = frozenset({"1", "true", "yes", "on", "да"})
+    _FALSE_VALUES = frozenset({"0", "false", "no", "off", "нет"})
+
     code = models.CharField(
         max_length=128,
         unique=True,
@@ -378,11 +381,32 @@ class Settings(models.Model):
     def __str__(self) -> str:
         return self.code
 
+    @classmethod
+    def get_bool(cls, code: str, *, default: bool = False) -> bool:
+        """Читает булеву настройку по коду; при отсутствии или пустом значении возвращает default."""
+        raw = cls.objects.filter(code=code).values_list("value", flat=True).first()
+        if raw is None:
+            return default
+        normalized = raw.strip().lower()
+        if not normalized:
+            return default
+        if normalized in cls._TRUE_VALUES:
+            return True
+        if normalized in cls._FALSE_VALUES:
+            return False
+        return default
+
+    @classmethod
+    def is_team_formation_open(cls) -> bool:
+        """Возвращает True, если формирование команд студентами открыто."""
+        return cls.get_bool(TEAM_FORMATION_OPEN_SETTING_CODE, default=True)
+
 
 ACTIVE_SEMESTER_SETTING_CODE = "active_semester_code"
 NEXT_SEMESTER_SETTING_CODE = "next_semester_code"
 ADMIN_EMAIL_SETTING_CODE = "admin_email"
 DEFAULT_PROJECT_STAGE_SET_SETTING_CODE = "default_project_stage_set_id"
+TEAM_FORMATION_OPEN_SETTING_CODE = "team_formation_open"
 
 
 class Semester(models.Model):

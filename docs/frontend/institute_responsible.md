@@ -332,6 +332,8 @@ GET /api/teams/study-groups/my/?semester_id=actual
 
 Если передан `semester_id`, наставники возвращаются в массиве `mentors` из назначения ответственного (`StudyGroupSemester`). Без `semester_id` — fallback на legacy-поле `StudyGroup.mentor` (один элемент в `mentors`, если заполнено).
 
+Также всегда возвращается поле `team_formation_open` (`boolean`) — открыто ли формирование команд студентами (глобальная настройка `team_formation_open` в `Settings`).
+
 При `semester_id` дополнительно отдаются:
 
 | Поле | Описание |

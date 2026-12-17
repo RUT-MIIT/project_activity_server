@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ObjectDoesNotExist
 
-from accounts.models import Department, Semester
+from accounts.models import Department, Semester, Settings
 from teams.domain.study_group import StudyGroupDomain
 from teams.dto.my_study_group import MyStudyGroupDTO
 from teams.models import StudyGroup
@@ -94,6 +94,8 @@ class StudyGroupService:
                 semester_id=semester_id,
             )
 
+        team_formation_open = Settings.is_team_formation_open()
+
         return MyStudyGroupDTO(
             group,
             members,
@@ -103,4 +105,5 @@ class StudyGroupService:
             my_team=my_team,
             registration_settings=registration_settings,
             include_semester_context=include_semester_context,
+            team_formation_open=team_formation_open,
         ).to_dict()

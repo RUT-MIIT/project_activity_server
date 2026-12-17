@@ -51,17 +51,24 @@ class TeamLobbyDomain:
         return user.study_group_id
 
     @staticmethod
+    def ensure_team_formation_open(*, is_open: bool) -> None:
+        """Запрещает студенческие мутации формирования, когда оно закрыто."""
+        if not is_open:
+            raise ValueError("Формирование команд сейчас закрыто")
+
+    @staticmethod
     def can_create_team(
         *,
         has_team: bool,
         teams_count: int = 0,
         recommended_teams_count: int = 0,
+        team_formation_open: bool = True,
     ) -> bool:
-        """True, если студент без команды.
+        """True, если студент без команды и формирование открыто.
 
         Проверка слотов трека (recommendedTeamsCount) временно отключена.
         """
-        return not has_team
+        return (not has_team) and team_formation_open
 
     @staticmethod
     def ensure_team_forming(team_semester: TeamSemester) -> None:
@@ -96,10 +103,19 @@ class TeamLobbyDomain:
         return " ".join(part for part in parts if part).strip() or user.email
 
     @staticmethod
-    def can_delete_team(*, is_captain: bool, status: str, members_count: int) -> bool:
-        """Удаление: капитан, forming, в составе только он."""
+    def can_delete_team(
+        *,
+        is_captain: bool,
+        status: str,
+        members_count: int,
+        team_formation_open: bool = True,
+    ) -> bool:
+        """Удаление: капитан, forming, в составе только он, формирование открыто."""
         return (
-            is_captain and status == TeamSemester.Status.FORMING and members_count <= 1
+            team_formation_open
+            and is_captain
+            and status == TeamSemester.Status.FORMING
+            and members_count <= 1
         )
 
     @staticmethod
@@ -110,9 +126,10 @@ class TeamLobbyDomain:
         members_count: int,
         min_team_members: int,
         max_team_members: int,
+        team_formation_open: bool = True,
     ) -> bool:
-        """Подтверждение состава: капитан, forming, размер в лимитах трека."""
-        if not is_captain or status != TeamSemester.Status.FORMING:
+        """Подтверждение состава: формирование открыто, капитан, forming, размер в лимитах трека."""
+        if not team_formation_open or not is_captain or status != TeamSemester.Status.FORMING:
             return False
         return min_team_members <= members_count <= max_team_members
 
@@ -152,10 +169,15 @@ class TeamLobbyDomain:
         in_team: bool,
         has_pending_invitation: bool,
         is_self: bool,
+        team_formation_open: bool = True,
     ) -> bool:
         """True, если кандидата можно пригласить в команду."""
         return (
-            is_registered and not in_team and not has_pending_invitation and not is_self
+            team_formation_open
+            and is_registered
+            and not in_team
+            and not has_pending_invitation
+            and not is_self
         )
 
     @staticmethod

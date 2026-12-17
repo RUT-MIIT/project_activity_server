@@ -172,6 +172,7 @@ class MyStudyGroupDTO:
         my_team: TeamSemester | None = None,
         registration_settings: InstituteSemesterSettings | None = None,
         include_semester_context: bool = False,
+        team_formation_open: bool = True,
     ):
         member_dtos = [
             StudyGroupMemberDTO(item, include_team=include_team) for item in members
@@ -203,6 +204,7 @@ class MyStudyGroupDTO:
             1 for member in member_dtos if member.is_registered
         )
         self.include_semester_context = include_semester_context
+        self.team_formation_open = team_formation_open
         self.my_team: dict[str, Any] | None = None
         self.registration: dict[str, Any] | None = None
         if include_semester_context:
@@ -242,6 +244,7 @@ class MyStudyGroupDTO:
             "students_count": self.students_count,
             "registered_students_count": self.registered_students_count,
             "members": self.members,
+            "team_formation_open": self.team_formation_open,
         }
         if self.include_semester_context:
             payload["my_team"] = self.my_team

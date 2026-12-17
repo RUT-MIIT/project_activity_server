@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from django.db.models import QuerySet
 
-from accounts.models import Semester
+from accounts.models import Semester, Settings
 from showcase.models import ProjectTrack
 from teams.domain.team_lobby import TeamLobbyDomain
 from teams.dto.team_lobby import (
@@ -50,6 +50,10 @@ class TeamLobbyService:
         """Резолвит semester_id; по умолчанию actual."""
         return Semester.resolve_list_semester_id(semester_id_raw or "actual")
 
+    def _is_team_formation_open(self) -> bool:
+        """Возвращает True, если формирование команд студентами открыто."""
+        return Settings.is_team_formation_open()
+
     def _member_limits_for_team(
         self,
         team_semester: TeamSemester,
@@ -85,8 +89,14 @@ class TeamLobbyService:
         group_id: int,
         semester_id: int,
         group_tracks: list[ProjectTrack] | None = None,
+        team_formation_open: bool | None = None,
     ) -> dict:
         """Сериализация «Моей команды» с резолвом лимитов без N+1."""
+        is_open = (
+            self._is_team_formation_open()
+            if team_formation_open is None
+            else team_formation_open
+        )
         min_members, max_members = self._member_limits_for_team(
             team_semester,
             group_id=group_id,
@@ -98,6 +108,7 @@ class TeamLobbyService:
             viewer_id=viewer_id,
             min_team_members=min_members,
             max_team_members=max_members,
+            team_formation_open=is_open,
         ).to_dict()
 
     def get_lobby(self, user: UserType, semester_id_raw: str | None = None) -> dict:
@@ -159,8 +170,12 @@ class TeamLobbyService:
 
         teams_payload = [_lobby_team_item(ts) for ts in team_semesters]
 
+        team_formation_open = self._is_team_formation_open()
         track_dtos: list[dict] = []
-        can_create = self.domain.can_create_team(has_team=has_team)
+        can_create = self.domain.can_create_team(
+            has_team=has_team,
+            team_formation_open=team_formation_open,
+        )
         for track in tracks:
             teams_for_track = by_track.get(track.id, [])
             teams_count = teams_count_by_track.get(track.id, 0)
@@ -194,6 +209,7 @@ class TeamLobbyService:
             semester_id=semester_id,
             my_team=my_team_payload,
             can_create_team=can_create,
+            team_formation_open=team_formation_open,
             join_requests=join_requests,
             invitations=invitations,
             teams=teams_payload,
@@ -215,6 +231,7 @@ class TeamLobbyService:
         он проставляется автоматически.
         """
         group_id = self.domain.ensure_student_with_group(user)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         semester_id = self._resolve_semester_id(semester_id_raw)
 
         if not name or not name.strip():
@@ -260,6 +277,7 @@ class TeamLobbyService:
             viewer_id=user.id,
             group_id=group_id,
             semester_id=semester_id,
+            team_formation_open=True,
         )
 
     @transaction.atomic
@@ -271,6 +289,7 @@ class TeamLobbyService:
     ) -> dict:
         """Студент подаёт заявку на вступление."""
         group_id = self.domain.ensure_student_with_group(user)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         semester_id = self._resolve_semester_id(semester_id_raw)
 
         if self.repository.user_has_team_in_semester(
@@ -310,6 +329,7 @@ class TeamLobbyService:
     def accept_invitation(self, user: UserType, invitation_id: int) -> dict:
         """Студент принимает приглашение."""
         group_id = self.domain.ensure_student_with_group(user)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         invitation = self.repository.get_invitation(invitation_id)
         if invitation is None:
             raise ValueError("Приглашение не найдено")
@@ -353,12 +373,14 @@ class TeamLobbyService:
             viewer_id=user.id,
             group_id=group_id,
             semester_id=team_semester.semester_id,
+            team_formation_open=True,
         )
 
     @transaction.atomic
     def reject_invitation(self, user: UserType, invitation_id: int) -> dict:
         """Студент отклоняет приглашение."""
         self.domain.ensure_student_with_group(user)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         invitation = self.repository.get_invitation(invitation_id)
         if invitation is None:
             raise ValueError("Приглашение не найдено")
@@ -434,6 +456,7 @@ class TeamLobbyService:
     ) -> dict:
         """Капитан одобряет заявку и назначает роль."""
         team_semester = self._get_captain_team(user, semester_id_raw)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         self.domain.ensure_team_forming(team_semester)
         self.domain.ensure_approve_role(role)
 
@@ -484,6 +507,7 @@ class TeamLobbyService:
     ) -> dict:
         """Капитан отклоняет заявку."""
         team_semester = self._get_captain_team(user, semester_id_raw)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         self.domain.ensure_team_forming(team_semester)
 
         join_request = self.repository.get_join_request(join_request_id)
@@ -520,6 +544,7 @@ class TeamLobbyService:
     ) -> dict:
         """Капитан приглашает студента из групп проектного трека."""
         team_semester = self._get_captain_team(user, semester_id_raw)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         self.domain.ensure_team_forming(team_semester)
         self.domain.ensure_invitation_role(role)
 
@@ -626,6 +651,7 @@ class TeamLobbyService:
             user_ids=user_ids,
         )
 
+        team_formation_open = self._is_team_formation_open()
         results: list[dict] = []
         for row in candidates:
             memberships = []
@@ -646,6 +672,7 @@ class TeamLobbyService:
                 in_team=in_team,
                 has_pending_invitation=has_pending,
                 is_self=False,
+                team_formation_open=team_formation_open,
             )
             results.append(
                 InviteCandidateDTO(
@@ -678,6 +705,7 @@ class TeamLobbyService:
     ) -> dict:
         """Капитан удаляет участника."""
         team_semester = self._get_captain_team(user, semester_id_raw)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         self.domain.ensure_team_forming(team_semester)
 
         if member_user_id == user.id:
@@ -708,6 +736,7 @@ class TeamLobbyService:
     def leave_team(self, user: UserType, semester_id_raw: str | None = None) -> None:
         """Участник покидает команду."""
         self.domain.ensure_student_with_group(user)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         semester_id = self._resolve_semester_id(semester_id_raw)
         detail = self.repository.get_my_team_detail(
             user_id=user.id, semester_id=semester_id
@@ -732,6 +761,7 @@ class TeamLobbyService:
     ) -> dict:
         """Капитан подтверждает состав (forming → assembled)."""
         team_semester = self._get_captain_team(user, semester_id_raw)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         self.domain.ensure_team_forming(team_semester)
 
         members_count = len(list(team_semester.members.all()))
@@ -767,6 +797,7 @@ class TeamLobbyService:
     ) -> None:
         """Капитан удаляет команду (только он в составе)."""
         team_semester = self._get_captain_team(user, semester_id_raw)
+        self.domain.ensure_team_formation_open(is_open=self._is_team_formation_open())
         self.domain.ensure_team_forming(team_semester)
         members_count = len(list(team_semester.members.all()))
         if not self.domain.can_delete_team(

@@ -152,6 +152,7 @@ class LobbyReadDTO:
         semester_id: int,
         my_team: dict[str, Any] | None,
         can_create_team: bool,
+        team_formation_open: bool = True,
         join_requests: list[dict[str, Any]],
         invitations: list[dict[str, Any]],
         teams: list[dict[str, Any]],
@@ -160,6 +161,7 @@ class LobbyReadDTO:
         self.semester_id = semester_id
         self.my_team = my_team
         self.can_create_team = can_create_team
+        self.team_formation_open = team_formation_open
         self.join_requests = join_requests
         self.invitations = invitations
         self.teams = teams
@@ -170,6 +172,7 @@ class LobbyReadDTO:
             "semester_id": self.semester_id,
             "myTeam": self.my_team,
             "canCreateTeam": self.can_create_team,
+            "teamFormationOpen": self.team_formation_open,
             "joinRequests": self.join_requests,
             "invitations": self.invitations,
             "teams": self.teams,
@@ -253,6 +256,7 @@ class MyTeamReadDTO:
         viewer_id: int,
         min_team_members: int | None = None,
         max_team_members: int | None = None,
+        team_formation_open: bool = True,
     ) -> None:
         track = team_semester.project_track
         members = list(team_semester.members.all())
@@ -266,6 +270,7 @@ class MyTeamReadDTO:
             max_members = track.max_team_members if track else DEFAULT_MAX_TEAM_MEMBERS
         status = team_semester.status
         forming = status == TeamSemester.Status.FORMING
+        can_change = forming and team_formation_open
 
         self.id = team_semester.id
         self.name = team_semester.team.name
@@ -273,8 +278,9 @@ class MyTeamReadDTO:
         self.min_team_members = min_members
         self.max_team_members = max_members
         self.is_captain = is_captain
+        self.team_formation_open = team_formation_open
         self.members = [MyTeamMemberDTO(m).to_dict() for m in members]
-        self.can_leave = (not is_captain) and forming
+        self.can_leave = (not is_captain) and can_change
         self.join_requests: list[dict[str, Any]] = []
         self.sent_invitations: list[dict[str, Any]] = []
         self.can_confirm_composition = False
@@ -297,14 +303,16 @@ class MyTeamReadDTO:
                 members_count=members_count,
                 min_team_members=min_members,
                 max_team_members=max_members,
+                team_formation_open=team_formation_open,
             )
             self.can_delete_team = TeamLobbyDomain.can_delete_team(
                 is_captain=True,
                 status=status,
                 members_count=members_count,
+                team_formation_open=team_formation_open,
             )
-            self.can_invite = forming
-            self.can_kick = forming and members_count > 1
+            self.can_invite = can_change
+            self.can_kick = can_change and members_count > 1
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -314,6 +322,7 @@ class MyTeamReadDTO:
             "minTeamMembers": self.min_team_members,
             "maxTeamMembers": self.max_team_members,
             "isCaptain": self.is_captain,
+            "teamFormationOpen": self.team_formation_open,
             "members": self.members,
             "canLeave": self.can_leave,
         }
