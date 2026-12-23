@@ -71,9 +71,9 @@ class TestSubmitApplication:
             "barrier",
             "author_lastname",
             "author_firstname",
-            "author_phone",  # короткий непустой телефон по-прежнему невалиден
         ]:
             assert field in result.errors
+        assert "author_phone" not in result.errors
 
 
 class TestApproveRejectRequest:

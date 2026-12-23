@@ -133,7 +133,7 @@ class ProjectApplication(models.Model):
         verbose_name="Электронная почта автора", default=""
     )
     author_phone = models.CharField(
-        max_length=20, verbose_name="Телефон автора", default=""
+        max_length=20, verbose_name="Телефон автора", default="", blank=True
     )
     author_role = models.CharField(
         max_length=100, blank=True, null=True, verbose_name="Роль автора"

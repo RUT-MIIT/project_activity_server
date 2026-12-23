@@ -462,6 +462,78 @@ class TestProjectApplicationSemesterAutoAssign:
         app = ProjectApplication.objects.get(pk=response.data["id"])
         assert app.author_phone == ""
 
+    @pytest.mark.parametrize("phone", ["-", "Не указан", "12345"])
+    def test_create_accepts_short_or_placeholder_author_phone(
+        self, statuses, make_user, phone
+    ):
+        """POST /api/showcase/project-applications/ принимает короткий или заглушечный author_phone."""
+        user = make_user(role_code="user", with_department=True)
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        payload = self._base_payload()
+        payload["author_phone"] = phone
+
+        response = client.post(
+            "/api/showcase/project-applications/", payload, format="json"
+        )
+
+        assert response.status_code == 201, response.data
+        app = ProjectApplication.objects.get(pk=response.data["id"])
+        assert app.author_phone == phone
+
+    @pytest.mark.parametrize("phone", ["Не указан", "-", ""])
+    def test_patch_accepts_short_or_placeholder_author_phone(
+        self, statuses, make_user, phone
+    ):
+        """PATCH /api/showcase/project-applications/{id}/ принимает короткий, пустой или заглушечный author_phone."""
+        user = make_user(role_code="cpds", with_department=False)
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        create_response = client.post(
+            "/api/showcase/project-applications/", self._base_payload(), format="json"
+        )
+        assert create_response.status_code == 201, create_response.data
+        app_id = create_response.data["id"]
+
+        patch_response = client.patch(
+            f"/api/showcase/project-applications/{app_id}/",
+            {"author_phone": phone},
+            format="json",
+        )
+
+        assert patch_response.status_code == 200, patch_response.data
+        app = ProjectApplication.objects.get(pk=app_id)
+        assert app.author_phone == phone
+
+    def test_patch_rejects_author_phone_longer_than_max_length(
+        self, statuses, make_user
+    ):
+        """PATCH отклоняет author_phone длиннее 20 символов."""
+        user = make_user(role_code="cpds", with_department=False)
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        create_response = client.post(
+            "/api/showcase/project-applications/", self._base_payload(), format="json"
+        )
+        assert create_response.status_code == 201, create_response.data
+        app_id = create_response.data["id"]
+
+        patch_response = client.patch(
+            f"/api/showcase/project-applications/{app_id}/",
+            {"author_phone": "1" * 21},
+            format="json",
+        )
+
+        assert patch_response.status_code == 400
+        assert "author_phone" in patch_response.data["errors"]
+
+    def test_author_phone_model_field_allows_blank(self):
+        """Поле author_phone модели ProjectApplication допускает пустое значение (blank=True)."""
+        assert ProjectApplication._meta.get_field("author_phone").blank is True
+
     @pytest.mark.parametrize(
         ("with_department", "department_field", "expected_department"),
         [

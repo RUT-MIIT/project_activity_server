@@ -170,24 +170,25 @@ class TestValidateCreate:
         assert "author_lastname" in result.errors
         assert "author_firstname" in result.errors
 
-    def test_validate_create_phone_too_short(self):
-        """Телефон короче 10 символов вызывает ошибку."""
-        dto = ProjectApplicationCreateDTO(
-            company="Acme",
-            title="Valid Title",
-            problem_holder="Носитель проблемы",
-            goal="Длинная цель",
-            barrier="Длинный барьер",
-            company_contacts="Контактные данные представителя",
-            existing_solutions="Существующие решения описаны подробно",
-            author_lastname="Иванов",
-            author_firstname="Иван",
-            author_email="user@example.com",
-            author_phone="12345",
-        )
-        result = ProjectApplicationDomain.validate_create(dto)
-        assert not result.is_valid
-        assert "author_phone" in result.errors
+    def test_validate_create_short_or_placeholder_phone_allowed(self):
+        """Короткий или заглушечный телефон автора допустим."""
+        for phone in ("12345", "-", "Не указан"):
+            dto = ProjectApplicationCreateDTO(
+                company="Acme",
+                title="Valid Title",
+                problem_holder="Носитель проблемы",
+                goal="Длинная цель проекта",
+                barrier="Длинный барьер проекта",
+                company_contacts="Контактные данные представителя",
+                existing_solutions="Существующие решения описаны подробно",
+                author_lastname="Иванов",
+                author_firstname="Иван",
+                author_email="user@example.com",
+                author_phone=phone,
+            )
+            result = ProjectApplicationDomain.validate_create(dto)
+            assert result.is_valid, result.errors
+            assert "author_phone" not in result.errors
 
     def test_validate_create_phone_optional(self):
         """Пустой или отсутствующий телефон автора допустим."""
@@ -226,7 +227,8 @@ class TestValidateCreate:
         )
         result = ProjectApplicationDomain.validate_create(dto)
         assert not result.is_valid
-        # Проверяем, что все ошибки собраны
+        # Проверяем, что все ошибки собраны (author_phone больше не валидируется по длине)
+        assert "author_phone" not in result.errors
         assert len(result.errors) >= 8
 
 
@@ -284,12 +286,13 @@ class TestValidateUpdate:
         assert result.is_valid
         assert "author_phone" not in result.errors
 
-    def test_validate_update_phone_too_short(self):
-        """Короткий непустой телефон при обновлении вызывает ошибку."""
-        dto = ProjectApplicationUpdateDTO(author_phone="12345")
-        result = ProjectApplicationDomain.validate_update(dto)
-        assert not result.is_valid
-        assert "author_phone" in result.errors
+    def test_validate_update_short_or_placeholder_phone_allowed(self):
+        """Короткий или заглушечный телефон при обновлении допустим."""
+        for phone in ("12345", "-", "Не указан"):
+            dto = ProjectApplicationUpdateDTO(author_phone=phone)
+            result = ProjectApplicationDomain.validate_update(dto)
+            assert result.is_valid, result.errors
+            assert "author_phone" not in result.errors
 
 
 class TestCalculateInitialStatus:

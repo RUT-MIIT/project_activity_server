@@ -131,16 +131,6 @@ class ProjectApplicationDomain:
                     "Имя автора должно содержать минимум 2 символа",
                 )
 
-        # Бизнес-правило: телефон автора необязателен.
-        # Если передан непустой — проверяем минимальную длину.
-        if dto.author_phone not in (None, ""):
-            phone = dto.author_phone.strip()
-            if phone and len(phone) < 10:
-                result.add_error(
-                    "author_phone",
-                    "Телефон автора должен содержать минимум 10 символов",
-                )
-
         return result
 
     @staticmethod
@@ -202,16 +192,6 @@ class ProjectApplicationDomain:
         if dto.author_firstname is not None:
             if not dto.author_firstname or not dto.author_firstname.strip():
                 result.add_error("author_firstname", "Имя автора обязательно")
-
-        # Бизнес-правило: телефон автора необязателен.
-        # Если передан непустой — проверяем минимальную длину.
-        if dto.author_phone not in (None, ""):
-            phone = dto.author_phone.strip()
-            if phone and len(phone) < 10:
-                result.add_error(
-                    "author_phone",
-                    "Телефон автора должен содержать минимум 10 символов",
-                )
 
         return result
 
